@@ -271,7 +271,9 @@ class Step3p5MTPProposer(EagleProposer):
             return logits.argmax(dim=-1), None
 
         logits = self.model.compute_logits(hidden_states, spec_step_idx=spec_step_idx)
-        return self._sample_from_logits(logits, sampling_metadata)
+        return self._sample_from_logits(
+            logits, sampling_metadata, draft_index=spec_step_idx
+        )
 
     def propose(
         self,

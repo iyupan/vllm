@@ -66,6 +66,40 @@ bash scripts/infer_mtp_benchmark.sh --dataset aime25 --temp 1.0 \
   --draft-sample-method probabilistic
 ```
 
+## 独立设置 draft top-p / top-k
+
+V1 概率 draft 支持独立于主干的 `draft_top_p` 和 `draft_top_k`。
+未设置的字段继续继承每个请求的主干参数；设置一个字段不影响另一个字段。
+`draft_top_p=1.0` 关闭 draft top-p，`draft_top_k=0` 或 `-1` 关闭 draft top-k。
+`draft_top_p` 范围为 `(0, 1]`，正整数 `draft_top_k` 会截断到 draft 词表大小。
+这些参数仅用于 `probabilistic` draft 和 `standard` rejection sampling，
+不会改变主干采样参数或 greedy draft。显式使用 V2 runner 会报错。
+
+```bash
+# 主干使用 top_p=0.95、top_k=20；draft 使用 top_p=0.8、top_k=10。
+bash scripts/compare_mtp_throughput.sh --dataset aime25 --method probabilistic \
+  --top-p 0.95 --top-k 20 --draft-top-p 0.8 --draft-top-k 10
+
+# 保留主干过滤，仅关闭 draft 的 top-p / top-k。
+bash scripts/compare_mtp_throughput.sh --dataset aime25 --method probabilistic \
+  --top-p 0.95 --top-k 20 --draft-top-p 1.0 --draft-top-k 0
+```
+
+`infer_mtp_benchmark.sh` 也接受 `--draft-top-p` 和 `--draft-top-k`，
+并将显式设置写入输出文件名，避免覆盖不同 draft 配置的结果。
+通过 Python 或服务端 `--speculative-config` 配置时，使用以下字段：
+
+```python
+speculative_config = {
+    "method": "mtp",
+    "num_speculative_tokens": 3,
+    "draft_sample_method": "probabilistic",
+    "rejection_sample_method": "standard",
+    "draft_top_p": 0.8,
+    "draft_top_k": 10,
+}
+```
+
 ## 温度预设与实际参数（`--temp`）
 
 下表列出未显式覆盖时传给 `SamplingParams` 的参数值：
@@ -96,6 +130,8 @@ shell 按字符串匹配预设；例如 `0.60` 会进入“其他”分支。对
 | `--max-num-seqs`                                                                  | `256`                                        | 并发序列数                          |
 | `--rejection-sample-method`                                                       | `standard`                                   | 标准 rejection sampling             |
 | `--draft-sample-method`                                                           | `greedy`                                     | greedy / probabilistic draft sampling |
+| `--draft-top-p` | 未设置（继承主干） | 独立 draft top-p，1.0 关闭 |
+| `--draft-top-k` | 未设置（继承主干） | 独立 draft top-k，0/-1 关闭 |
 | `--mode`                                                                          | `chat`                                       | chat / completion                   |
 | `--no-thinking`                                                                   | （默认开启 thinking）                        | 关闭 thinking，改为单阶段生成        |
 | `--top-p` / `--top-k` / `--min-p` / `--presence-penalty` / `--repetition-penalty` | —                                            | 显式覆盖                            |
@@ -136,3 +172,18 @@ shell 按字符串匹配预设；例如 `0.60` 会进入“其他”分支。对
 - `--rejection-sample-method probabilistic` 作为旧用法仍可用，但会转换为 `standard + draft_sample_method=probabilistic`并输出弃用警告。
 - 模型路径和 output-base 是硬编码的服务器绝对路径（`/public/panyu/...`、`/extra_panyu/...`），换机器需用 `--model-dir` / `--output-base` 覆盖。
 - 底层调用 `scripts/test_mtp_acceptance_rate_pz.py`。
+
+### 按投机位置设置 draft top-p
+
+顺序生成的 V1 概率 draft 可使用 `--draft-top-p 0.7,0.8,0.9`，
+分别用于第 1、2、3 个 draft token。API 中对应
+`"draft_top_p": [0.7, 0.8, 0.9]`。列表长度必须等于
+`num_speculative_tokens`，每项在 `(0, 1]`；标量仍用于所有位置。
+列表配置暂不支持 parallel drafting。各步返回实际过滤后、归一化的
+proposal 概率供 standard rejection 使用，主干采样参数保持独立。
+
+```bash
+bash scripts/compare_mtp_throughput.sh --dataset aime25 --method probabilistic \
+  --num-spec-tokens 3 --top-p 0.8 --top-k 100 \
+  --draft-top-p 0.7,0.8,0.9 --draft-top-k -1
+```

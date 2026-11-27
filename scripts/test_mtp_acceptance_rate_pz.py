@@ -284,16 +284,16 @@ def print_phase_report(phase_name, num_drafts, num_draft_tokens,
         rate = (num_accepted_tokens / num_draft_tokens) * 100
         print(f"  Acceptance rate:      {rate:.2f}%")
     else:
-        print(f"  Acceptance rate:      N/A (no draft tokens)")
+        print("  Acceptance rate:      N/A (no draft tokens)")
 
     if num_drafts > 0:
         length = 1 + (num_accepted_tokens / num_drafts)
         print(f"  Mean accept length:   {length:.4f}")
     else:
-        print(f"  Mean accept length:   N/A (no drafts)")
+        print("  Mean accept length:   N/A (no drafts)")
 
     if acceptance_counts:
-        print(f"  Per-position acceptance rate:")
+        print("  Per-position acceptance rate:")
         for i, count in enumerate(acceptance_counts):
             r = count / num_drafts if num_drafts > 0 else 0
             print(f"    Position {i}: {r:.4f} ({count}/{num_drafts})")
@@ -348,6 +348,13 @@ def print_report(args, num_prompts, total_output_tokens, total_elapsed,
 # Main
 # ---------------------------------------------------------------------------
 
+def parse_draft_top_p(value):
+    """Parse a scalar top-p or comma-separated per-position top-p values."""
+    if "," in value:
+        return [float(item) for item in value.split(",")]
+    return float(value)
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="MTP acceptance rate on any dataset",
@@ -388,6 +395,18 @@ def parse_args():
                     help="MTP draft sampling method (default: greedy). "
                          "Use probabilistic for full probability-ratio "
                          "rejection sampling")
+    md.add_argument(
+        "--draft-top-p",
+        type=parse_draft_top_p,
+        default=None,
+        help="Draft top-p scalar or per-step CSV; defaults to target (V1 only)",
+    )
+    md.add_argument(
+        "--draft-top-k",
+        type=int,
+        default=None,
+        help="Draft top-k override; 0/-1 disables it (V1 only)",
+    )
     md.add_argument("--tp", type=int, default=1)
     md.add_argument("--max-model-len", type=int, default=16384)
     md.add_argument("--enforce-eager", action="store_true")
@@ -479,6 +498,8 @@ def main():
         "num_speculative_tokens": args.num_spec_tokens,
         "rejection_sample_method": args.rejection_sample_method,
         "draft_sample_method": args.draft_sample_method,
+        "draft_top_p": args.draft_top_p,
+        "draft_top_k": args.draft_top_k,
     }
 
     extra_kwargs = {}

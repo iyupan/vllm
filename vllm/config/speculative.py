@@ -4,7 +4,7 @@
 import copy
 import functools
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
 from pydantic import Field, SkipValidation, field_validator, model_validator
 from typing_extensions import Self
@@ -287,6 +287,23 @@ class SpeculativeConfig:
     distribution and uses the full draft logits for the probability ratio test
     during rejection sampling. This comes at the cost of additional GPU memory
     usage."""
+
+    draft_top_p: (
+        Annotated[float, Field(gt=0.0, le=1.0)]
+        | list[Annotated[float, Field(gt=0.0, le=1.0)]]
+        | None
+    ) = None
+    """Top-p override for V1 probabilistic drafts with standard rejection.
+    None inherits the request's top_p; 1.0 disables draft top-p filtering.
+    A list specifies top-p at each sequential draft position and must have
+    num_speculative_tokens entries. Does not change target sampling or greedy
+    drafts. Per-position lists do not support parallel drafting."""
+
+    draft_top_k: int | None = Field(default=None, ge=-1, strict=True)
+    """Top-k override for V1 probabilistic drafts with standard rejection.
+    None inherits the request's top_k; 0 or -1 disables draft top-k filtering.
+    Positive values are capped at the draft vocabulary size. Does not change
+    target sampling or greedy drafts."""
 
     def compute_hash(self) -> str:
         """
@@ -1233,6 +1250,17 @@ class SpeculativeConfig:
                 "Expected num_speculative_tokens to be greater "
                 f"than zero ({self.num_speculative_tokens})."
             )
+
+        if isinstance(self.draft_top_p, list):
+            if len(self.draft_top_p) != self.num_speculative_tokens:
+                raise ValueError(
+                    "draft_top_p must have num_speculative_tokens entries "
+                    f"({self.num_speculative_tokens}), got {self.draft_top_p}."
+                )
+            if self.parallel_drafting:
+                raise ValueError(
+                    "Per-position draft_top_p does not support parallel drafting."
+                )
 
         if self.rejection_sample_method == "synthetic":
             # Consolidate to per-position rates

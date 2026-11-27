@@ -6,16 +6,17 @@ import json
 import os
 import time
 
-from transformers import AutoTokenizer
-
 from test_mtp_acceptance_rate_pz import (
     apply_chat_template,
     collect_spec_decode_metrics,
     load_gpqa_as_mcq,
     load_hf_dataset,
     load_local_dataset,
+    parse_draft_top_p,
     split_thinking,
 )
+from transformers import AutoTokenizer
+
 from vllm import LLM, SamplingParams
 
 
@@ -44,6 +45,18 @@ def parse_args():
         "--draft-sample-method",
         choices=["greedy", "probabilistic"],
         default="greedy",
+    )
+    model.add_argument(
+        "--draft-top-p",
+        type=parse_draft_top_p,
+        default=None,
+        help="Draft top-p scalar or per-step CSV; defaults to target (V1 only)",
+    )
+    model.add_argument(
+        "--draft-top-k",
+        type=int,
+        default=None,
+        help="Draft top-k override; 0/-1 disables it (V1 only)",
     )
     model.add_argument("--tp", type=int, default=1)
     model.add_argument("--max-model-len", type=int, default=65536)
@@ -162,6 +175,8 @@ def print_report(args, num_prompts, token_counts, elapsed, metrics):
     print(f"Num spec tokens:        {args.num_spec_tokens}")
     print(f"Rejection sampling:     {args.rejection_sample_method}")
     print(f"Draft sampling:         {args.draft_sample_method}")
+    print(f"Draft top-p override:   {args.draft_top_p}")
+    print(f"Draft top-k override:   {args.draft_top_k}")
     print(f"Thinking enabled:       {args.enable_thinking}")
     print("Generation calls:       1")
     print(f"Max output tokens:      {args.max_tokens}")
@@ -249,6 +264,8 @@ def main():
         "num_speculative_tokens": args.num_spec_tokens,
         "rejection_sample_method": args.rejection_sample_method,
         "draft_sample_method": args.draft_sample_method,
+        "draft_top_p": args.draft_top_p,
+        "draft_top_k": args.draft_top_k,
     }
     llm_kwargs = {}
     if args.enable_thinking and args.reasoning_parser:

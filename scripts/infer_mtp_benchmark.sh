@@ -24,6 +24,8 @@ ENABLE_THINKING=true
 REASONING_PARSER="qwen3"
 REJECTION_SAMPLE_METHOD="standard"
 DRAFT_SAMPLE_METHOD="greedy"
+DRAFT_TOP_P=""
+DRAFT_TOP_K=""
 
 # ======================== Parse Args ========================
 # Use OVERRIDE_* to track user-explicit overrides for sampling params.
@@ -48,6 +50,8 @@ while [[ $# -gt 0 ]]; do
             REJECTION_SAMPLE_METHOD="$2"; shift 2 ;;
         --draft-sample-method)
             DRAFT_SAMPLE_METHOD="$2"; shift 2 ;;
+        --draft-top-p)        DRAFT_TOP_P="$2";                shift 2 ;;
+        --draft-top-k)        DRAFT_TOP_K="$2";                shift 2 ;;
         --top-p)              OVERRIDE_TOP_P="$2";             shift 2 ;;
         --top-k)              OVERRIDE_TOP_K="$2";             shift 2 ;;
         --min-p)              OVERRIDE_MIN_P="$2";             shift 2 ;;
@@ -82,6 +86,8 @@ while [[ $# -gt 0 ]]; do
             echo "                            greedy or probabilistic (default: greedy)"
             echo "  --mode MODE               chat or completion (default: chat)"
             echo "  --no-thinking             Disable thinking mode (enabled by default)"
+            echo "  --draft-top-p VALUE       Draft top-p scalar or per-step CSV (V1 only)"
+            echo "  --draft-top-k INT         Draft top-k (default: inherit target; 0/-1 disables)"
             echo "  --top-p FLOAT             Override top-p"
             echo "  --top-k INT               Override top-k"
             echo "  --min-p FLOAT             Override min-p"
@@ -241,6 +247,9 @@ if [ "$DRAFT_SAMPLE_METHOD" != "greedy" ]; then
     FNAME="${FNAME}-draft${DRAFT_SAMPLE_METHOD}"
 fi
 
+[ -n "$DRAFT_TOP_P" ] && FNAME="${FNAME}-drafttopp${DRAFT_TOP_P}"
+[ -n "$DRAFT_TOP_K" ] && FNAME="${FNAME}-drafttopk${DRAFT_TOP_K}"
+
 # Only append user-overridden sampling params (not from presets)
 [ -n "$OVERRIDE_TOP_P" ]              && FNAME="${FNAME}-topp${OVERRIDE_TOP_P}"
 [ -n "$OVERRIDE_TOP_K" ]              && FNAME="${FNAME}-topk${OVERRIDE_TOP_K}"
@@ -289,6 +298,13 @@ if $ENABLE_THINKING; then
     CMD+=(--enable-thinking)
 fi
 
+if [ -n "$DRAFT_TOP_P" ]; then
+    CMD+=(--draft-top-p "$DRAFT_TOP_P")
+fi
+if [ -n "$DRAFT_TOP_K" ]; then
+    CMD+=(--draft-top-k "$DRAFT_TOP_K")
+fi
+
 # Add sampling params (only for non-greedy)
 if [ -n "$TOP_P" ]; then
     CMD+=(--top-p "$TOP_P")
@@ -315,6 +331,8 @@ echo "Temperature   : $TEMP"
 echo "Spec tokens   : $NUM_SPEC_TOKENS"
 echo "Rejection     : $REJECTION_SAMPLE_METHOD"
 echo "Draft sampling: $DRAFT_SAMPLE_METHOD"
+echo "Draft top-p   : ${DRAFT_TOP_P:-inherit target}"
+echo "Draft top-k   : ${DRAFT_TOP_K:-inherit target}"
 echo "TP            : $TP"
 echo "Thinking      : $ENABLE_THINKING"
 echo "Output        : $OUTPUT_FILE"

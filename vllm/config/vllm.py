@@ -2152,6 +2152,13 @@ class VllmConfig:
             unsupported.append("pipeline parallelism with external_launcher")
 
         if speculative_config is not None:
+            if (
+                speculative_config.draft_top_p is not None
+                or speculative_config.draft_top_k is not None
+            ):
+                unsupported.append(
+                    "draft_top_p/draft_top_k (use VLLM_USE_V2_MODEL_RUNNER=0)"
+                )
             # TODO: ngram / ngram_gpu are not supported by the v2 model runner yet
             if speculative_config.method in ("ngram", "ngram_gpu"):
                 unsupported.append("ngram/ngram_gpu speculative decoding")

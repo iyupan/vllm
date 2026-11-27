@@ -11,6 +11,8 @@ METHOD="both"
 TEMP="1.0"
 TOP_P="0.95"
 TOP_K="20"
+DRAFT_TOP_P=""
+DRAFT_TOP_K=""
 MIN_P="0.0"
 PRESENCE_PENALTY="1.5"
 REPETITION_PENALTY="1.0"
@@ -45,6 +47,8 @@ usage() {
     echo "  --temp FLOAT            Temperature (default: 1.0)"
     echo "  --top-p FLOAT           Top-p (default: 0.95)"
     echo "  --top-k INT             Top-k (default: 20)"
+    echo "  --draft-top-p VALUE     Draft top-p scalar or per-step CSV (V1 only)"
+    echo "  --draft-top-k INT       Draft top-k (default: inherit target; 0/-1 disables)"
     echo "  --min-p FLOAT           Min-p (default: 0.0)"
     echo "  --presence-penalty F    Presence penalty (default: 1.5)"
     echo "  --repetition-penalty F  Repetition penalty (default: 1.0)"
@@ -68,6 +72,8 @@ while [[ $# -gt 0 ]]; do
         --temp) TEMP="$2"; shift 2 ;;
         --top-p) TOP_P="$2"; shift 2 ;;
         --top-k) TOP_K="$2"; shift 2 ;;
+        --draft-top-p) DRAFT_TOP_P="$2"; shift 2 ;;
+        --draft-top-k) DRAFT_TOP_K="$2"; shift 2 ;;
         --min-p) MIN_P="$2"; shift 2 ;;
         --presence-penalty) PRESENCE_PENALTY="$2"; shift 2 ;;
         --repetition-penalty) REPETITION_PENALTY="$2"; shift 2 ;;
@@ -147,6 +153,12 @@ run_benchmark() {
         --seed "$SEED"
     )
 
+    if [[ -n "$DRAFT_TOP_P" ]]; then
+        cmd+=(--draft-top-p "$DRAFT_TOP_P")
+    fi
+    if [[ -n "$DRAFT_TOP_K" ]]; then
+        cmd+=(--draft-top-k "$DRAFT_TOP_K")
+    fi
     if [[ "$FORMAT" == "mcq" ]]; then
         cmd+=(--format mcq)
     elif [[ -n "$TEXT_COLUMN" ]]; then
@@ -189,6 +201,8 @@ echo "Max output tokens: $MAX_TOKENS per prompt"
 echo "Max concurrency:  $MAX_NUM_SEQS"
 echo "Spec tokens:      $NUM_SPEC_TOKENS"
 echo "Seed:             $SEED"
+echo "Draft top-p:      ${DRAFT_TOP_P:-inherit target}"
+echo "Draft top-k:      ${DRAFT_TOP_K:-inherit target}"
 echo "Logs:             $RUN_DIR"
 echo "============================================================"
 

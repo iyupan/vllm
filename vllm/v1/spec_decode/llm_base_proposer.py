@@ -442,6 +442,7 @@ class SpecDecodeBaseProposer:
         self,
         logits: torch.Tensor,
         sampling_metadata: SamplingMetadata,
+        draft_index: int = 0,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         if not self._enable_probabilistic_draft_probs:
             return logits.argmax(dim=-1), None
@@ -472,6 +473,39 @@ class SpecDecodeBaseProposer:
                 ),
             )
 
+        draft_top_k = self.speculative_config.draft_top_k
+        draft_top_p = self.speculative_config.draft_top_p
+        if isinstance(draft_top_p, list):
+            draft_top_p = draft_top_p[draft_index]
+        if draft_top_k is not None or draft_top_p is not None:
+            top_k = sampling_metadata.top_k
+            top_p = sampling_metadata.top_p
+            if draft_top_k is not None:
+                top_k = (
+                    torch.full(
+                        (logits.shape[0],),
+                        min(draft_top_k, logits.shape[-1]),
+                        dtype=torch.int32,
+                        device=logits.device,
+                    )
+                    if draft_top_k > 0
+                    else None
+                )
+            if draft_top_p is not None:
+                top_p = (
+                    torch.full(
+                        (logits.shape[0],),
+                        draft_top_p,
+                        dtype=torch.float32,
+                        device=logits.device,
+                    )
+                    if draft_top_p < 1.0
+                    else None
+                )
+            sampling_metadata = dataclasses.replace(
+                sampling_metadata, top_k=top_k, top_p=top_p
+            )
+
         return compute_probs_and_sample_next_token(
             logits, sampling_metadata, self.use_fp64_gumbel
         )
@@ -480,6 +514,7 @@ class SpecDecodeBaseProposer:
         self,
         hidden_states: torch.Tensor,
         sampling_metadata: SamplingMetadata,
+        draft_index: int = 0,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         if not self._enable_probabilistic_draft_probs or sampling_metadata.all_greedy:
             return self._greedy_sample(hidden_states), None
@@ -488,7 +523,7 @@ class SpecDecodeBaseProposer:
             assert self.vocab_mapping is not None
             logits = self.vocab_mapping.constrain_draft_logits(logits)
         draft_token_ids, draft_probs = self._sample_from_logits(
-            logits, sampling_metadata
+            logits, sampling_metadata, draft_index=draft_index
         )
         if self.use_heterogeneous_vocab:
             assert self.vocab_mapping is not None
@@ -764,7 +799,9 @@ class SpecDecodeBaseProposer:
 
             hidden_states = hidden_states[:batch_size]
             draft_token_ids, draft_probs = self._sample_draft_tokens(
-                last_hidden_states[:batch_size], sampling_metadata
+                last_hidden_states[:batch_size],
+                sampling_metadata,
+                draft_index=token_index + 1,
             )
             if draft_probs is not None:
                 assert draft_probs_list is not None
