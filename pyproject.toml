@@ -225,6 +225,8 @@ TPE = "TPE"
 stride_bse = "stride_bse"
 
 [tool.typos.default.extend-words]
+# MTP benchmark output filename tag for disabled thinking
+nothink = "nothink"
 # Muse Spark monokernel: shuffled-weight / scale tags, o_proj flag region
 shs = "shs"
 shw = "shw"
