@@ -8,7 +8,6 @@ import hashlib
 import json
 import math
 import shutil
-import subprocess
 import time
 from collections import Counter
 
@@ -293,9 +292,6 @@ def run():
         model_config_sha256=hashlib.sha256(
             (MODEL / "config.json").read_bytes()
         ).hexdigest(),
-        git_head=subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], text=True
-        ).strip(),
         engine=ENGINE,
         modes=MODES,
         shared_sampling=COMMON,
@@ -306,23 +302,7 @@ def run():
     path = ROOT / "run_config.json"
     if path.exists():
         saved = json.loads(path.read_text())
-        # Keep the starting revision when only benchmark scripts were committed.
-        if saved["git_head"] != config["git_head"]:
-            subprocess.run(
-                [
-                    "git",
-                    "diff",
-                    "--quiet",
-                    saved["git_head"],
-                    config["git_head"],
-                    "--",
-                    ".",
-                    ":(exclude)scripts",
-                    ":(exclude).gitignore",
-                ],
-                check=True,
-            )
-            config["git_head"] = saved["git_head"]
+        saved.pop("git_head", None)  # Older runs recorded the repository revision.
         if saved != config:
             raise RuntimeError("Existing run configuration differs")
     else:
