@@ -257,3 +257,6 @@ csrc/cpu/cpu_attn_dispatch_generated.h
 /.rocm-version/
 /.rocm-wheel/
 /.rocm-kernel-map/
+
+# Local inference benchmark results
+/scripts/output/

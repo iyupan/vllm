@@ -35,9 +35,12 @@ def parse_args():
 
     model = parser.add_argument_group("model")
     model.add_argument("--model-dir", required=True)
+    model.add_argument(
+        "--dspark-draft-model", help="Use this external DSpark draft with --model-dir"
+    )
     model.add_argument("--num-spec-tokens", type=int, default=3)
     model.add_argument(
-        "--rejection-sample-method", choices=["standard"], default="standard"
+        "--rejection-sample-method", choices=["standard", "block"], default="standard"
     )
     model.add_argument(
         "--draft-sample-method",
@@ -49,6 +52,7 @@ def parse_args():
     model.add_argument("--max-num-seqs", type=int, default=8)
     model.add_argument("--gpu-memory-utilization", type=float, default=0.9)
     model.add_argument("--enforce-eager", action="store_true")
+    model.add_argument("--language-model-only", action="store_true")
 
     generation = parser.add_argument_group("generation")
     generation.add_argument("--max-tokens", type=int, default=32768)
@@ -151,7 +155,10 @@ def print_report(args, num_prompts, token_counts, elapsed, metrics):
     num_drafts, num_draft_tokens, num_accepted_tokens, positions = metrics
 
     print("\n" + "=" * 60)
-    print("MTP Speculative Decoding - Single-call Throughput Report")
+    method = "DSpark" if args.dspark_draft_model else "MTP"
+    print(f"{method} Speculative Decoding - Single-call Throughput Report")
+    if args.dspark_draft_model:
+        print(f"Draft model:            {args.dspark_draft_model}")
     print("=" * 60)
     print(f"Model:                  {args.model_dir}")
     print(f"Dataset:                {args.dataset}")
@@ -198,15 +205,29 @@ def print_report(args, num_prompts, token_counts, elapsed, metrics):
     print("=" * 60)
 
 
-def save_outputs(path, texts, outputs, correct_letters):
+def save_outputs(path, texts, outputs, correct_letters, tokenizer, thinking_enabled):
     output_dir = os.path.dirname(path)
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
 
     records = []
+    delimiter = tokenizer.encode("</think>", add_special_tokens=False)
     for index, request_output in enumerate(outputs):
         output = request_output.outputs[0]
-        thinking, response = split_thinking(output.text)
+        if thinking_enabled:
+            # Detokenization can strip the closing marker when it is a special token.
+            token_ids = list(output.token_ids)
+            end = find_subsequence(token_ids, delimiter)
+            thinking, response = output.text, ""
+            if end is not None:
+                thinking = tokenizer.decode(
+                    token_ids[:end], skip_special_tokens=True
+                ).strip()
+                response = tokenizer.decode(
+                    token_ids[end + len(delimiter) :], skip_special_tokens=True
+                ).strip()
+        else:
+            thinking, response = split_thinking(output.text)
         record = {
             "prompt": texts[index],
             "output": output.text,
@@ -238,7 +259,11 @@ def main():
         "rejection_sample_method": args.rejection_sample_method,
         "draft_sample_method": args.draft_sample_method,
     }
+    if args.dspark_draft_model:
+        speculative_config.update(method="dspark", model=args.dspark_draft_model)
     llm_kwargs = {}
+    if args.language_model_only:
+        llm_kwargs["language_model_only"] = True
     if args.enable_thinking and args.reasoning_parser:
         llm_kwargs["reasoning_parser"] = args.reasoning_parser
 
@@ -281,7 +306,14 @@ def main():
             print(f"[Prompt {index}] {texts[index][:200]}...")
             print(request_output.outputs[0].text)
     if args.save_output:
-        save_outputs(args.save_output, texts, outputs, correct_letters)
+        save_outputs(
+            args.save_output,
+            texts,
+            outputs,
+            correct_letters,
+            tokenizer,
+            args.enable_thinking,
+        )
         print(f"Saved {len(outputs)} outputs to {args.save_output}")
 
 
