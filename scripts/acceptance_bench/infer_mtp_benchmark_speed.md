@@ -2,7 +2,7 @@
 
 SPEED-Bench 专用的 MTP（Multi-Token Prediction）接受率测试入口脚本，支持单轮 / 多轮、按 `category` 拆分输出。
 
-底层调用 `scripts/test_mtp_speed_bench.py`。
+底层调用 `scripts/acceptance_bench/test_mtp_speed_bench.py`。
 
 当前入口使用默认的 `rejection_sample_method=standard` 和 `draft_sample_method=greedy`，未开放这两个参数的命令行选项。
 
@@ -10,7 +10,7 @@ SPEED-Bench 专用的 MTP（Multi-Token Prediction）接受率测试入口脚本
 
 脚本不下载 / 不解析数据，**只负责加载已经准备好的 parquet 跑评估**。
 
-parquet 中的 `turns` 必须包含真实文本；遇到未解析的 `TURNS_PLACEHOLDER` 会报错。若数据仍含占位符，需要在提供 `Dataset` / `Request` 基类的上游 SPECDEC_BENCH 环境中通过 `SPEEDBench.prepare_data` 准备。当前仓库的 `scripts/speed.py` 依赖缺失的 `.base` 模块，不能直接作为独立的数据准备入口；单纯把含占位符的数据另存为 parquet 也不会解析其内容。
+parquet 中的 `turns` 必须包含真实文本；遇到未解析的 `TURNS_PLACEHOLDER` 会报错。若数据仍含占位符，需要在提供 `Dataset` / `Request` 基类的上游 SPECDEC_BENCH 环境中通过 `SPEEDBench.prepare_data` 准备。当前仓库的 `scripts/acceptance_bench/speed.py` 依赖缺失的 `.base` 模块，不能直接作为独立的数据准备入口；单纯把含占位符的数据另存为 parquet 也不会解析其内容。
 
 默认数据位置由 shell 里的 `DATA_BASE` + `SPEED_CONFIG` 拼出：
 
@@ -24,7 +24,7 @@ ${DATA_BASE}/${SPEED_CONFIG}/test.parquet
 ## 基本语法
 
 ```bash
-bash scripts/infer_mtp_benchmark_speed.sh [选项]
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh [选项]
 ```
 
 请从仓库根目录运行。脚本默认使用 `.venv/bin/python`，需要安装 vLLM 0.34.0 及评测依赖。若已在其他虚拟环境安装，可用 `VLLM_BENCHMARK_PYTHON` 指定该环境的 Python 路径。
@@ -41,43 +41,43 @@ bash scripts/infer_mtp_benchmark_speed.sh [选项]
 
 阶段接受率按累计 counter 差值统计；`overall` 累加两阶段的计数、生成 token 数和生成耗时。第二阶段会重新提交请求，thinking 成为 prompt，presence/frequency penalty 的输出历史重新开始，所以这些结果不等同于一次连续生成 thinking + response 的结果。
 
-若要在 AIME25 / GPQA 上比较保留 thinking 的单次生成吞吐量，使用 `scripts/compare_mtp_throughput.sh`，详见[通用指南的生成阶段说明](infer_mtp_benchmark.md#生成阶段与统计口径)。该入口不读取 SPEED parquet。
+若要在 AIME25 / GPQA 上比较保留 thinking 的单次生成吞吐量，使用 `scripts/acceptance_bench/compare_mtp_throughput.sh`，详见[通用指南的生成阶段说明](infer_mtp_benchmark.md#生成阶段与统计口径)。该入口不读取 SPEED parquet。
 
 ## 常见用法
 
 ```bash
 # 1. 默认配置：qualitative + temp=0.6 + thinking + 单轮（仅 turns[0]）
 #    隐式读 /extra_panyu/data/speed/qualitative/test.parquet
-bash scripts/infer_mtp_benchmark_speed.sh
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh
 
 # 2. 多轮完整评估（保留 SPEED-Bench 多轮设计意图）
-bash scripts/infer_mtp_benchmark_speed.sh --multi-turn
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh --multi-turn
 
 # 3. throughput 配置 + 关闭 thinking
-bash scripts/infer_mtp_benchmark_speed.sh --speed-config throughput_8k --no-thinking
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh --speed-config throughput_8k --no-thinking
 
 # 4. 限制样本数做 smoke test
-bash scripts/infer_mtp_benchmark_speed.sh --num-prompts 20
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh --num-prompts 20
 
 # 5. 切换温度档
-bash scripts/infer_mtp_benchmark_speed.sh --temp 0.0    # 贪婪
-bash scripts/infer_mtp_benchmark_speed.sh --temp 1.0    # thinking 推荐
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh --temp 0.0    # 贪婪
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh --temp 1.0    # thinking 推荐
 
 # 6. 改 spec token 数 / 模型路径
-bash scripts/infer_mtp_benchmark_speed.sh --num-spec-tokens 2
-bash scripts/infer_mtp_benchmark_speed.sh --model-dir /path/to/other/model
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh --num-spec-tokens 2
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh --model-dir /path/to/other/model
 
 # 7. 显式覆盖采样参数（覆盖会写进输出目录名）
-bash scripts/infer_mtp_benchmark_speed.sh --temp 0.6 --top-p 0.9 --top-k 50
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh --temp 0.6 --top-p 0.9 --top-k 50
 
 # 8. 自定义 parquet 路径或数据根目录
-bash scripts/infer_mtp_benchmark_speed.sh \
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh \
     --parquet-path /custom/path/to/test.parquet
-bash scripts/infer_mtp_benchmark_speed.sh \
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh \
     --data-base /shared/speed_data --speed-config throughput_8k
 
 # 9. 把 chat-template 渲染后的 prompt 也写入 records（默认关闭，用于排查/复现）
-bash scripts/infer_mtp_benchmark_speed.sh --save-prompt
+bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh --save-prompt
 ```
 
 ## 温度预设与实际参数（`--temp`）
@@ -270,11 +270,11 @@ SPEED-Bench 的 `qualitative` 配置里很多数据集是**多轮对话**（MTBe
 
 ### Phase 1：兼容性分析
 
-最初的问题：`scripts/speed.py`（NVIDIA SPEED-Bench 的数据加载类）能否配合现成的 `infer_mtp_benchmark.sh` 直接跑？
+最初的问题：`scripts/acceptance_bench/speed.py`（NVIDIA SPEED-Bench 的数据加载类）能否配合现成的 `infer_mtp_benchmark.sh` 直接跑？
 
 读完两边代码后结论是**不能直接复用**：
 
-| 维度 | `infer_mtp_benchmark.sh` / `test_mtp_normal_bench.py` | `scripts/speed.py` |
+| 维度 | `infer_mtp_benchmark.sh` / `test_mtp_normal_bench.py` | `scripts/acceptance_bench/speed.py` |
 | --- | --- | --- |
 | 数据来源 | 标准 HF `load_dataset(name, split=...)` 或本地 jsonl/json | 自定义 `SPEEDBench(Dataset)` 类，输出 `Request` 对象 |
 | 数据结构 | 单一文本列；list 列简单 `\n.join` | `turns: list[str]` + `category` + `question_id`，多轮 |
@@ -341,7 +341,7 @@ shell 同步：`OUTPUT_FILE`（含 `.json`）→ `OUTPUT_RUN_DIR`（目录）。
 ### 最终结构
 
 ```text
-scripts/
+scripts/acceptance_bench/
     infer_mtp_benchmark.sh             ← 原版（aime25 / gpqa / gsm8k / mmlu / mt-bench）
     test_mtp_normal_bench.py     ← 原版底层 py（被新脚本复用辅助函数）
     speed.py                            ← NVIDIA SPEED-Bench 数据加载类（按需用 prepare_data 解析占位符）

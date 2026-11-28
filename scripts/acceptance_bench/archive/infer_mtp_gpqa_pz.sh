@@ -5,7 +5,7 @@
 #NUM_SPEC_TOKENS=${2:-3}
 #TP=${3:-1}
 #
-#"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/archive/test_mtp_acceptance_rate.py \
+#"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/acceptance_bench/archive/test_mtp_acceptance_rate.py \
 #    --model-dir "$MODEL_DIR" \
 #    --dataset Idavidrein/gpqa \
 #    --subset gpqa_diamond \
@@ -18,7 +18,7 @@
 
 #Thinking mode for general tasks: temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0
 
-#"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/test_mtp_normal_bench.py \
+#"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/acceptance_bench/test_mtp_normal_bench.py \
 #        --model-dir /public/panyu/hf/ckpt/Qwen/Qwen3.5-35B-A3B \
 #        --dataset Idavidrein/gpqa --subset gpqa_diamond --split train \
 #        --text-column Question \
@@ -33,7 +33,7 @@
 #        --temp 0.0 \
 #        --save-output /extra_panyu/output_text_pz/Qwen/Qwen3.5-35B-A3B/gpqa_diamond/output-think-32768.json
 #
-#"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/test_mtp_normal_bench.py \
+#"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/acceptance_bench/test_mtp_normal_bench.py \
 #        --model-dir /public/panyu/hf/ckpt/Qwen/Qwen3.5-35B-A3B \
 #        --dataset Idavidrein/gpqa --subset gpqa_diamond --split train \
 #        --text-column Question \
@@ -53,7 +53,7 @@
 #        --repetition-penalty 1.0 \
 #        --save-output /extra_panyu/output_text_pz/Qwen/Qwen3.5-35B-A3B/gpqa_diamond/output-think-32768-temp1.json
 
-"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/test_mtp_normal_bench.py \
+"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir /public/panyu/hf/ckpt/Qwen/Qwen3.5-35B-A3B \
         --dataset Idavidrein/gpqa --subset gpqa_diamond --split train \
         --format mcq \

@@ -3,8 +3,8 @@
 """Run DeepSeek V4.1 on the MathArena AIME 2025 split.
 
 Usage from the repository root:
-    bash scripts/infer_deepseek_v41_aime25.sh
-    bash scripts/infer_deepseek_v41_aime25.sh --dspark
+    bash scripts/acceptance_bench/infer_deepseek_v41_aime25.sh
+    bash scripts/acceptance_bench/infer_deepseek_v41_aime25.sh --dspark
 """
 
 import argparse

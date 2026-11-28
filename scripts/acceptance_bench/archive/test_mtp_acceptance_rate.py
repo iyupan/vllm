@@ -5,35 +5,35 @@ dataset.
 
 Examples:
     # GPQA Diamond
-    .venv/bin/python scripts/archive/test_mtp_acceptance_rate.py \
+    .venv/bin/python scripts/acceptance_bench/archive/test_mtp_acceptance_rate.py \
         --model-dir <model_path> \
         --dataset Idavidrein/gpqa --subset gpqa_diamond --split train \
         --text-column Question \
         --num-spec-tokens 3
 
     # MT-Bench
-    .venv/bin/python scripts/archive/test_mtp_acceptance_rate.py \
+    .venv/bin/python scripts/acceptance_bench/archive/test_mtp_acceptance_rate.py \
         --model-dir <model_path> \
         --dataset philschmid/mt-bench --split train \
         --text-column turns \
         --num-spec-tokens 3
 
     # GSM8K
-    .venv/bin/python scripts/archive/test_mtp_acceptance_rate.py \
+    .venv/bin/python scripts/acceptance_bench/archive/test_mtp_acceptance_rate.py \
         --model-dir <model_path> \
         --dataset openai/gsm8k --subset main --split test \
         --text-column question \
         --num-spec-tokens 3
 
     # MMLU
-    .venv/bin/python scripts/archive/test_mtp_acceptance_rate.py \
+    .venv/bin/python scripts/acceptance_bench/archive/test_mtp_acceptance_rate.py \
         --model-dir <model_path> \
         --dataset cais/mmlu --subset all --split test \
         --text-column question \
         --num-spec-tokens 3
 
     # Use a local jsonl file (one JSON object per line with a "prompt" field)
-    .venv/bin/python scripts/archive/test_mtp_acceptance_rate.py \
+    .venv/bin/python scripts/acceptance_bench/archive/test_mtp_acceptance_rate.py \
         --model-dir <model_path> \
         --dataset local --dataset-path /path/to/data.jsonl \
         --text-column prompt \

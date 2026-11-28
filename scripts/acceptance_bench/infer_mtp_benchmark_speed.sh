@@ -2,11 +2,11 @@
 # Run MTP acceptance rate evaluation on a SPEED-Bench parquet.
 #
 # Usage:
-#   bash scripts/infer_mtp_benchmark_speed.sh \
+#   bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh \
 #       --parquet-path /extra_panyu/data/speed/qualitative/test.parquet \
 #       --speed-config qualitative --temp 0.6
 #
-#   bash scripts/infer_mtp_benchmark_speed.sh \
+#   bash scripts/acceptance_bench/infer_mtp_benchmark_speed.sh \
 #       --parquet-path /extra_panyu/data/speed/throughput_8k \
 #       --speed-config throughput_8k --multi-turn
 
@@ -171,7 +171,7 @@ OUTPUT_RUN_DIR="${OUTPUT_DIR}/${RUN_NAME}"
 
 # ======================== Build Command ========================
 CMD=(
-    "${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/test_mtp_speed_bench.py
+    "${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/acceptance_bench/test_mtp_speed_bench.py
     --model-dir "$MODEL_DIR"
     --parquet-path "$PARQUET_PATH"
     --mode "$MODE"

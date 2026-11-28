@@ -2,8 +2,8 @@
 # Score GPQA Diamond model outputs against ground-truth answers.
 #
 # Usage:
-#   bash scripts/cal_score_gpqa.sh <output-file>
-#   bash scripts/cal_score_gpqa.sh  # uses default path
+#   bash scripts/acceptance_bench/cal_score_gpqa.sh <output-file>
+#   bash scripts/acceptance_bench/cal_score_gpqa.sh  # uses default path
 
 set -euo pipefail
 
@@ -14,13 +14,13 @@ OUTPUT_FILE="${1:-$DEFAULT_OUTPUT}"
 
 if [ ! -f "$OUTPUT_FILE" ]; then
     echo "Error: output file not found: $OUTPUT_FILE"
-    echo "Usage: bash scripts/cal_score_gpqa.sh <output-file>"
+    echo "Usage: bash scripts/acceptance_bench/cal_score_gpqa.sh <output-file>"
     exit 1
 fi
 
 echo "Scoring: $OUTPUT_FILE"
 
-"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/score_gpqa.py \
+"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/acceptance_bench/score_gpqa.py \
     --output-file "$OUTPUT_FILE" \
     --dataset Idavidrein/gpqa \
     --subset gpqa_diamond \

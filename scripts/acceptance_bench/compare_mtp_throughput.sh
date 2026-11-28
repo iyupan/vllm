@@ -119,7 +119,7 @@ run_benchmark() {
     local method=$2
     local log_file="${RUN_DIR}/${method}-run${run}.log"
     local cmd=(
-        "$PYTHON_BIN" scripts/test_mtp_throughput.py
+        "$PYTHON_BIN" scripts/acceptance_bench/test_mtp_throughput.py
         --model-dir "$MODEL_DIR"
         --dataset "$HF_DATASET"
         --split "$SPLIT"

@@ -5,7 +5,7 @@
 ## 基本语法
 
 ```bash
-bash scripts/infer_mtp_benchmark.sh [选项]
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh [选项]
 ```
 
 请从仓库根目录运行。脚本默认使用 `.venv/bin/python`，需要安装 vLLM 0.34.0 及评测依赖。若已在其他虚拟环境安装，可用 `VLLM_BENCHMARK_PYTHON` 指定该环境的 Python 路径。
@@ -28,7 +28,7 @@ bash scripts/infer_mtp_benchmark.sh [选项]
 如需保留 thinking 并比较单次生成的吞吐量，可使用：
 
 ```bash
-bash scripts/compare_mtp_throughput.sh --dataset aime25 --method both
+bash scripts/acceptance_bench/compare_mtp_throughput.sh --dataset aime25 --method both
 ```
 
 该入口调用 `test_mtp_throughput.py`，每次测试只执行一次 `llm.generate()`，thinking 和 response 共用 `--max-tokens` 预算。它比较 greedy / probabilistic 草稿，默认温度为 1.0、`max-num-seqs=8`、`max-model-len=65536`，与本脚本的默认参数不同。它报告整体接受率和吞吐量，不提供分阶段接受率或耗时；输出为日志和 `runs.tsv`，shell 不传递保存生成文本的 `--save-output`。
@@ -37,31 +37,31 @@ bash scripts/compare_mtp_throughput.sh --dataset aime25 --method both
 
 ```bash
 # 1. 默认配置：AIME25 + temp=0.6（中等采样）
-bash scripts/infer_mtp_benchmark.sh
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh
 
 # 2. 切换数据集
-bash scripts/infer_mtp_benchmark.sh --dataset gpqa
-bash scripts/infer_mtp_benchmark.sh --dataset gsm8k
-bash scripts/infer_mtp_benchmark.sh --dataset mmlu
-bash scripts/infer_mtp_benchmark.sh --dataset mt-bench
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset gpqa
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset gsm8k
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset mmlu
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset mt-bench
 
 # 3. 切换温度档（自动套用对应采样预设）
-bash scripts/infer_mtp_benchmark.sh --dataset gpqa --temp 0.0   # 贪婪解码
-bash scripts/infer_mtp_benchmark.sh --dataset gpqa --temp 1.0   # thinking 推荐
-bash scripts/infer_mtp_benchmark.sh --dataset gpqa --temp 0.6   # 中等采样
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset gpqa --temp 0.0   # 贪婪解码
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset gpqa --temp 1.0   # thinking 推荐
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset gpqa --temp 0.6   # 中等采样
 
 # 4. 改 spec token 数 / 模型路径
-bash scripts/infer_mtp_benchmark.sh --dataset aime25 --num-spec-tokens 2
-bash scripts/infer_mtp_benchmark.sh --model-dir /path/to/other/model
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset aime25 --num-spec-tokens 2
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --model-dir /path/to/other/model
 
 # 5. 关闭 thinking 模式
-bash scripts/infer_mtp_benchmark.sh --dataset gsm8k --no-thinking
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset gsm8k --no-thinking
 
 # 6. 显式覆盖采样参数（覆盖会写进输出文件名）
-bash scripts/infer_mtp_benchmark.sh --dataset aime25 --temp 0.6 --top-p 0.9 --top-k 50
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset aime25 --temp 0.6 --top-p 0.9 --top-k 50
 
 # 7. 温度 1 + 概率 draft + 标准 rejection sampling
-bash scripts/infer_mtp_benchmark.sh --dataset aime25 --temp 1.0 \
+bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset aime25 --temp 1.0 \
   --rejection-sample-method standard \
   --draft-sample-method probabilistic
 ```
@@ -137,4 +137,4 @@ vLLM 0.34.0 的推测解码要求关闭 min-p 过滤，评测时使用默认值 
 - vLLM v0.34.0 使用 Model Runner V2。若环境里保留了旧配置，请在运行前执行 `unset VLLM_USE_V2_MODEL_RUNNER`。
 - `--rejection-sample-method probabilistic` 作为旧用法仍可用，但会转换为 `standard + draft_sample_method=probabilistic`并输出弃用警告。
 - 模型路径和 output-base 是硬编码的服务器绝对路径（`/public/panyu/...`、`/extra_panyu/...`），换机器需用 `--model-dir` / `--output-base` 覆盖。
-- 底层调用 `scripts/test_mtp_normal_bench.py`。
+- 底层调用 `scripts/acceptance_bench/test_mtp_normal_bench.py`。

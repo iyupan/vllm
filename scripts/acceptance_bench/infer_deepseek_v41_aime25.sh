@@ -3,7 +3,7 @@
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-venv="$script_dir/../.venv"
+venv="$script_dir/../../.venv"
 if [[ -z ${CUDA_HOME:-} && -x "$venv/cuda/bin/nvcc" ]]; then
     export CUDA_HOME="$venv/cuda"
 fi

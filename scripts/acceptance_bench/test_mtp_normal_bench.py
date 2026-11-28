@@ -5,42 +5,42 @@ dataset.
 
 Examples:
     # GPQA Diamond
-    .venv/bin/python scripts/test_mtp_normal_bench.py \
+    .venv/bin/python scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir <model_path> \
         --dataset Idavidrein/gpqa --subset gpqa_diamond --split train \
         --text-column Question \
         --num-spec-tokens 3
 
     # MT-Bench
-    .venv/bin/python scripts/test_mtp_normal_bench.py \
+    .venv/bin/python scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir <model_path> \
         --dataset philschmid/mt-bench --split train \
         --text-column turns \
         --num-spec-tokens 3
 
     # GSM8K
-    .venv/bin/python scripts/test_mtp_normal_bench.py \
+    .venv/bin/python scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir <model_path> \
         --dataset openai/gsm8k --subset main --split test \
         --text-column question \
         --num-spec-tokens 3
 
     # MMLU
-    .venv/bin/python scripts/test_mtp_normal_bench.py \
+    .venv/bin/python scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir <model_path> \
         --dataset cais/mmlu --subset all --split test \
         --text-column question \
         --num-spec-tokens 3
 
     # Use a local jsonl file (one JSON object per line with a "prompt" field)
-    .venv/bin/python scripts/test_mtp_normal_bench.py \
+    .venv/bin/python scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir <model_path> \
         --dataset local --dataset-path /path/to/data.jsonl \
         --text-column prompt \
         --num-spec-tokens 3
 
     # Enable thinking (slow thinking / extended reasoning)
-    .venv/bin/python scripts/test_mtp_normal_bench.py \
+    .venv/bin/python scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir <model_path> \
         --dataset openai/gsm8k --subset main --split test \
         --text-column question \
@@ -48,7 +48,7 @@ Examples:
         --enable-thinking
 
     # Completion mode (no chat template, text continuation)
-    .venv/bin/python scripts/test_mtp_normal_bench.py \
+    .venv/bin/python scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir <model_path> \
         --dataset openai/gsm8k --subset main --split test \
         --text-column question \
@@ -56,7 +56,7 @@ Examples:
         --mode completion
 
     # Qwen3.5-35B-A3B chat + thinking, TP=8, save output
-    .venv/bin/python scripts/test_mtp_normal_bench.py \
+    .venv/bin/python scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir <model_path> \
         --dataset Idavidrein/gpqa --subset gpqa_diamond --split train \
         --text-column Question \
@@ -68,7 +68,7 @@ Examples:
         --save-output output.json --print-output
 
     # MiMo-7B-RL chat + thinking
-    .venv/bin/python scripts/test_mtp_normal_bench.py \
+    .venv/bin/python scripts/acceptance_bench/test_mtp_normal_bench.py \
         --model-dir <model_path> \
         --dataset Idavidrein/gpqa --subset gpqa_diamond --split train \
         --text-column Question \
@@ -86,10 +86,10 @@ import os
 import random
 import time
 
+from spec_decode_metrics import collect_spec_decode_metrics
 from transformers import AutoTokenizer
 
 from vllm import LLM, SamplingParams
-from vllm.v1.metrics.reader import Counter, Vector
 
 _MCQ_LABELS = ["A", "B", "C", "D"]
 
@@ -249,34 +249,6 @@ def split_thinking(text: str) -> tuple[str | None, str]:
 # ---------------------------------------------------------------------------
 # Metrics collection
 # ---------------------------------------------------------------------------
-
-
-def collect_spec_decode_metrics(llm, num_spec_tokens):
-    """Collect cumulative speculative decoding metrics from vLLM."""
-    metrics = llm.get_metrics()
-
-    num_drafts = 0
-    num_draft_tokens = 0
-    num_accepted_tokens = 0
-    acceptance_counts = [0] * num_spec_tokens
-
-    for metric in metrics:
-        if metric.name == "vllm:spec_decode_num_drafts":
-            assert isinstance(metric, Counter)
-            num_drafts += metric.value
-        elif metric.name == "vllm:spec_decode_num_draft_tokens":
-            assert isinstance(metric, Counter)
-            num_draft_tokens += metric.value
-        elif metric.name == "vllm:spec_decode_num_accepted_tokens":
-            assert isinstance(metric, Counter)
-            num_accepted_tokens += metric.value
-        elif metric.name == "vllm:spec_decode_num_accepted_tokens_per_pos":
-            assert isinstance(metric, Vector)
-            for pos in range(len(metric.values)):
-                if pos < num_spec_tokens:
-                    acceptance_counts[pos] += metric.values[pos]
-
-    return num_drafts, num_draft_tokens, num_accepted_tokens, acceptance_counts
 
 
 def print_phase_report(

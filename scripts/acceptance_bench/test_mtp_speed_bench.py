@@ -5,18 +5,18 @@
 SPEED-Bench is a multi-turn benchmark whose turn texts are placeholders
 that must be resolved against external HuggingFace datasets first.  This
 script consumes the *resolved* parquet produced by
-``SPEEDBench.prepare_data`` (see scripts/speed.py).
+``SPEEDBench.prepare_data`` (see scripts/acceptance_bench/speed.py).
 
 Examples:
     # Single-turn (use only turns[0]) on qualitative split
-    python scripts/test_mtp_speed_bench.py \\
+    python scripts/acceptance_bench/test_mtp_speed_bench.py \\
         --model-dir /path/to/model \\
         --parquet-path /data/speed_bench/qualitative/test.parquet \\
         --num-spec-tokens 3 \\
         --enable-thinking --reasoning-parser qwen3
 
     # Full multi-turn evaluation on throughput_8k
-    python scripts/test_mtp_speed_bench.py \\
+    python scripts/acceptance_bench/test_mtp_speed_bench.py \\
         --model-dir /path/to/model \\
         --parquet-path /data/speed_bench/throughput_8k \\
         --multi-turn \\

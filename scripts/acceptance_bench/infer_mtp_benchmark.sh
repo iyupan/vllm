@@ -3,9 +3,9 @@
 # with different inference parameters.
 #
 # Usage:
-#   bash scripts/infer_mtp_benchmark.sh --dataset aime25 --temp 0.6
-#   bash scripts/infer_mtp_benchmark.sh --dataset gpqa --temp 0.0 --num-spec-tokens 3
-#   bash scripts/infer_mtp_benchmark.sh --dataset aime25 --temp 1.0 --model-dir /path/to/model
+#   bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset aime25 --temp 0.6
+#   bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset gpqa --temp 0.0 --num-spec-tokens 3
+#   bash scripts/acceptance_bench/infer_mtp_benchmark.sh --dataset aime25 --temp 1.0 --model-dir /path/to/model
 
 set -euo pipefail
 
@@ -246,7 +246,7 @@ OUTPUT_FILE="${OUTPUT_DIR}/${FNAME}.json"
 
 # ======================== Build Command ========================
 CMD=(
-    "${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/test_mtp_normal_bench.py
+    "${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/acceptance_bench/test_mtp_normal_bench.py
     --model-dir "$MODEL_DIR"
     --dataset "$HF_DATASET"
     --split "$SPLIT"

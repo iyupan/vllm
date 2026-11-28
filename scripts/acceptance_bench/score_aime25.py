@@ -10,7 +10,7 @@ the model's extracted answer with the ground truth.
 AIME answers are always integers in [0, 999].
 
 Usage:
-    python scripts/score_aime25.py \
+    python scripts/acceptance_bench/score_aime25.py \
         --output-file /path/to/output.json \
         [--dataset MathArena/aime_2025] \
         [--split train]

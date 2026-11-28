@@ -5,7 +5,7 @@
 #NUM_SPEC_TOKENS=${2:-3}
 #TP=${3:-1}
 #
-#"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/archive/test_mtp_acceptance_rate.py \
+#"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/acceptance_bench/archive/test_mtp_acceptance_rate.py \
 #    --model-dir "$MODEL_DIR" \
 #    --dataset Idavidrein/gpqa \
 #    --subset gpqa_diamond \
@@ -16,7 +16,7 @@
 #    --output-len 1024 \
 #    --temp 0.0
 
-"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/archive/test_mtp_acceptance_rate.py \
+"${VLLM_BENCHMARK_PYTHON:-.venv/bin/python}" scripts/acceptance_bench/archive/test_mtp_acceptance_rate.py \
         --model-dir /public/panyu/hf/ckpt/Qwen/Qwen3.5-35B-A3B \
         --dataset Idavidrein/gpqa --subset gpqa_diamond --split train \
         --text-column Question \

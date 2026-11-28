@@ -14,7 +14,7 @@ Supports two scoring modes (auto-detected from the output JSON):
    the model's free-form response against the four answer texts.
 
 Usage:
-    python scripts/score_gpqa.py \
+    python scripts/acceptance_bench/score_gpqa.py \
         --output-file /path/to/output.json \
         [--dataset Idavidrein/gpqa] \
         [--subset gpqa_diamond] \
