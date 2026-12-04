@@ -79,6 +79,20 @@ class MTPSpeculatorConfig(EagleSpeculatorConfig):
     @classmethod
     def adapt_draft_model_config(cls, spec: "SpeculativeConfig") -> None:
         target = spec.target_model_config
+        draft = spec.draft_model_config
+        if "Qwen3MTP7Model" in draft.architectures:
+            text = target.hf_text_config
+            if (
+                text.model_type != "qwen3_5_text"
+                or getattr(text, "mtp_num_hidden_layers", 0) != 1
+                or not getattr(text, "attn_output_gate", True)
+            ):
+                raise ValueError(
+                    "Qwen3MTP7Model requires a dense Qwen target with one "
+                    "gated native MTP layer"
+                )
+            if spec.num_speculative_tokens is None:
+                spec.num_speculative_tokens = draft.hf_config.num_mtp_steps
         if target is not None and target.hf_config.model_type == "deepseek_v41":
             raise ValueError(
                 "DeepSeek V4.1 has no classic-MTP draft: its checkpoints ship "

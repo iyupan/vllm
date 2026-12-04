@@ -152,3 +152,17 @@ class DSparkSpeculatorConfig(DFlashSpeculatorConfig):
                 f"DCP={dcp_size}, PCP={pcp_size}."
             )
         return super().pcp_unsupported_reason(parallel_config)
+
+
+class DMTP7SpeculatorConfig(DSparkSpeculatorConfig):
+    speculator_class = (
+        "vllm.v1.worker.gpu.spec_decode.dspark.speculator.DMTP7Speculator"
+    )
+    supports_pcp = False
+
+    @classmethod
+    def apply_options(cls, spec: "SpeculativeConfig") -> None:
+        super().apply_options(spec)
+        width = spec.draft_model_config.hf_config.block_size
+        if spec.num_speculative_tokens != width:
+            raise ValueError(f"DMTP7 slot convolution requires {width} draft tokens")

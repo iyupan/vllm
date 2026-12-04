@@ -708,6 +708,7 @@ _SPECULATIVE_DECODING_MODELS = {
         "vllm.models.minimax_m3.common.dspark",
         "MiniMaxM3DSparkForCausalLM",
     ),
+    "Qwen3DMTP7Model": ("qwen3_dmtp7", "Qwen3DMTP7ForCausalLM"),
     "Qwen3DSparkModel": ("qwen3_dspark", "Qwen3DSparkForCausalLM"),
     "Qwen3OmniDSparkModel": ("qwen3_dspark", "Qwen3DSparkForCausalLM"),
     # Serving under method="dflash" means EAGLEConfig rewrites the draft
@@ -771,6 +772,7 @@ _SPECULATIVE_DECODING_MODELS = {
     "Step5MTP": ("vllm.models.step5", "Step5MTP"),
     "Qwen4ExpMTP": ("vllm.models.qwen4_exp", "Qwen4ExpMTP"),
     "Step3p5MTP": ("step3p5_mtp", "Step3p5MTP"),
+    "Qwen3MTP7Model": ("vllm.models.qwen3_5.deepspec_mtp", "Qwen3MTP7"),
     "Qwen3_5MTP": ("vllm.models.qwen3_5", "Qwen3_5MTP"),
     "Qwen3_5MoeMTP": ("vllm.models.qwen3_5", "Qwen3_5MoeMTP"),
     "InternS2MobiusMTP": ("interns2_mobius", "InternS2MobiusMTP"),

@@ -85,6 +85,8 @@ class DFlashSpeculator(DraftModelSpeculator):
             )
         self.sample_from_anchor = False
 
+        # Only successor-conditioned drafts allocate this optional output.
+        self.context_successors: torch.Tensor | None = None
         # Context positions for the K/V precompute, populated by prepare_dflash_inputs.
         self.context_positions = torch.zeros(
             self.max_num_tokens, dtype=torch.int64, device=device
@@ -192,7 +194,7 @@ class DFlashSpeculator(DraftModelSpeculator):
         num_context = self._num_graph_context_tokens(num_reqs)
         if self._aux_staging is not None:
             self.hidden_states[:num_context].copy_(
-                self.model.combine_hidden_states(self._aux_staging[:num_context])
+                self._combine_context(self._aux_staging[:num_context], 0)
             )
         self.prepare_context_anchor(
             num_reqs, self.target_input_buffers.query_start_loc, self._num_rejected
@@ -414,6 +416,9 @@ class DFlashSpeculator(DraftModelSpeculator):
             context_slots,
         )
 
+    def _combine_context(self, aux: torch.Tensor, start: int) -> torch.Tensor:
+        return self.model.combine_hidden_states(aux)
+
     def _store_hidden_states(
         self,
         num_tokens: int,
@@ -435,8 +440,9 @@ class DFlashSpeculator(DraftModelSpeculator):
         if start == num_tokens:
             return
         if aux_hidden_states:
-            hidden_states = self.model.combine_hidden_states(
-                torch.cat([h[start:num_tokens] for h in aux_hidden_states], dim=-1)
+            hidden_states = self._combine_context(
+                torch.cat([h[start:num_tokens] for h in aux_hidden_states], dim=-1),
+                start,
             )
         else:
             hidden_states = last_hidden_states[start:num_tokens]
@@ -565,6 +571,7 @@ class DFlashSpeculator(DraftModelSpeculator):
                 self.max_model_len,
                 self.sample_from_anchor,
                 num_reqs,
+                self.context_successors,
             )
 
         if num_speculative_tokens == 0:
@@ -738,7 +745,9 @@ def _prepare_dflash_inputs_kernel(
     out_sample_idx_mapping_ptr,
     out_temperature_ptr,
     out_seeds_ptr,
+    out_context_successors_ptr,
     # Inputs from target batch
+    target_input_ids_ptr,
     target_positions_ptr,
     target_query_start_loc_ptr,
     idx_mapping_ptr,
@@ -819,6 +828,15 @@ def _prepare_dflash_inputs_kernel(
     is_valid_ctx = j < num_valid_ctx
     is_query = (j >= num_valid_ctx) & (j < num_valid_ctx + num_query_per_req)
     query_off = j - num_valid_ctx
+
+    if out_context_successors_ptr is not None:
+        successor = tl.load(
+            target_input_ids_ptr + ctx_start + j + 1,
+            mask=j + 1 < num_valid_ctx,
+            other=0,
+        )
+        successor = tl.where(j + 1 == num_valid_ctx, bonus_token, successor)
+        tl.store(out_context_successors_ptr + ctx_start + j, successor, mask=is_ctx)
 
     # --- Context positions / slots ---
     ctx_pos_idx = ctx_start + tl.where(is_ctx, j, 0)
@@ -954,6 +972,7 @@ def prepare_dflash_inputs(
     max_model_len: int,
     sample_from_anchor: bool = False,
     num_reqs_override: int | None = None,
+    context_successors: torch.Tensor | None = None,
 ) -> None:
     num_reqs = input_batch.num_reqs if num_reqs_override is None else num_reqs_override
     assert num_reqs <= input_batch.num_reqs
@@ -978,6 +997,8 @@ def prepare_dflash_inputs(
         sample_idx_mapping,
         temperature,
         seeds,
+        context_successors,
+        input_batch.input_ids if context_successors is not None else None,
         input_batch.positions,
         input_batch.query_start_loc,
         input_batch.idx_mapping,

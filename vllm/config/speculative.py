@@ -786,6 +786,12 @@ class SpeculativeConfig:
             hf_config.update(transformers_mtp_overrides)
             return hf_config
         initial_architecture = hf_config.architectures[0]
+        if initial_architecture == "Qwen3MTP7Model":
+            if not getattr(hf_config, "native_qwen_mtp", False):
+                raise ValueError("Qwen3MTP7Model requires native_qwen_mtp=true")
+            hf_config.model_type = "qwen3_5_mtp"
+            hf_config.n_predict = 1
+            return hf_config
         if (
             initial_architecture == "DSparkDraftModel"
             and hf_config.model_type == "qwen3"
@@ -1768,10 +1774,13 @@ class SpeculativeConfig:
         """Whether draft KV at a position depends on the next token.
 
         EAGLE-style drafters build a position's draft KV from its hidden state
-        and the next token. DFlash/DSpark build it from the target hidden state
-        alone, so only EAGLE/EAGLE3/MTP require the trailing-block drop.
+        and the next token. DMTP7 also includes the successor embedding in
+        the context KV. Other parallel DFlash/DSpark drafters do not.
         """
-        return self.use_eagle() and not (self.use_dflash() or self.use_dspark())
+        if self.use_dspark():
+            draft = self.draft_model_config
+            return draft is not None and "Qwen3DMTP7Model" in draft.architectures
+        return self.use_eagle() and not self.use_dflash()
 
     def use_eagle_block_drop(self) -> bool:
         """Whether the volatile trailing prefix-cache block should be dropped."""

@@ -3,6 +3,7 @@
 
 from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 import pytest
@@ -37,6 +38,9 @@ class _HfExamplesInfo:
     """
     The method to use for speculative decoding.
     """
+
+    num_speculative_tokens: int = 1
+    """Proposal width used by the dummy-weight initialization test."""
 
     min_transformers_version: str | None = None
     """
@@ -1652,6 +1656,12 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
         is_available_online=False,
         use_original_num_layers=True,  # DSpark has >1 draft block
     ),
+    "Qwen3DMTP7Model": _HfExamplesInfo(
+        "Qwen/Qwen3.8-27B",
+        speculative_model=str(Path(__file__).parent / "fixtures/deepspec_dmtp7"),
+        speculative_method="dspark",
+        num_speculative_tokens=7,
+    ),
     "Qwen3DSparkModel": _HfExamplesInfo(
         "Qwen/Qwen3-8B",
         speculative_model="deepseek-ai/dspark_qwen3_8b_block7",
@@ -1908,6 +1918,12 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
         speculative_model="nvidia/Nemotron-3.5-Parse",
         speculative_method="mtp",
         trust_remote_code=True,
+    ),
+    "Qwen3MTP7Model": _HfExamplesInfo(
+        "Qwen/Qwen3.8-27B",
+        speculative_model=str(Path(__file__).parent / "fixtures/deepspec_mtp7"),
+        speculative_method="mtp",
+        num_speculative_tokens=7,
     ),
     "Qwen3NextMTP": _HfExamplesInfo("Qwen/Qwen3-Next-80B-A3B-Instruct"),
     "Qwen3_5MTP": _HfExamplesInfo(

@@ -31,6 +31,8 @@ def _run_prepare(
     cp_interleave: int = 1,
     draft_dcp_size: int | None = None,
     num_scheduled_tokens: int = 4,
+    with_successors: bool = False,
+    sampled: int = 1,
 ):
     device = torch.device(current_platform.device_type)
     max_num_reqs = 4
@@ -49,6 +51,7 @@ def _run_prepare(
     input_batch = SimpleNamespace(
         num_reqs=1,
         num_tokens=4,
+        input_ids=torch.tensor([20, 21, 22, 23], dtype=torch.int32, device=device),
         num_scheduled_tokens=np.array([num_scheduled_tokens], dtype=np.int32),
         seq_lens_cpu_upper_bound=torch.tensor([target_positions[-1] + 1]),
         positions=torch.tensor(target_positions, dtype=torch.int64, device=device),
@@ -81,7 +84,7 @@ def _run_prepare(
     )
     input_seeds = torch.tensor([0, 0, 17, 0], dtype=torch.int64, device=device)
     last_sampled = torch.tensor([0, 0, 99, 0], dtype=torch.int64, device=device)
-    next_prefill_tokens = torch.zeros_like(last_sampled)
+    next_prefill_tokens = torch.full_like(last_sampled, 42)
     block_table = torch.tensor([block_table_values], dtype=torch.int32, device=device)
 
     class InputsPrepared(Exception):
@@ -91,6 +94,9 @@ def _run_prepare(
         vllm_config=VllmConfig(),
         input_buffers=input_buffers,
         context_positions=context_positions,
+        context_successors=torch.full_like(context_positions, -1)
+        if with_successors
+        else None,
         _context_slot_mappings=context_slot_mapping.unsqueeze(0),
         sample_indices=sample_indices,
         sample_pos=sample_pos,
@@ -137,7 +143,7 @@ def _run_prepare(
             {},
             draft.hidden_states,
             None,
-            torch.tensor([1], dtype=torch.int32, device=device),
+            torch.tensor([sampled], dtype=torch.int32, device=device),
             torch.tensor([2], dtype=torch.int32, device=device),
             last_sampled,
             next_prefill_tokens,
@@ -149,6 +155,7 @@ def _run_prepare(
         input_buffers=input_buffers,
         query_slot_mapping=query_slot_mapping.cpu(),
         context_positions=context_positions.cpu(),
+        context_successors=draft.context_successors,
         context_slot_mapping=context_slot_mapping.cpu(),
         sample_indices=sample_indices.cpu(),
         sample_pos=sample_pos.cpu(),
@@ -203,6 +210,17 @@ def test_prepare_dflash_inputs_excludes_rejected_context_suffix_with_dcp():
     assert out.context_positions[:4].tolist() == [10, 11, 0, 0]
     assert out.context_slot_mapping[:4].tolist() == [28, 29, PAD_SLOT_ID, PAD_SLOT_ID]
     assert out.query_slot_mapping[:3].tolist() == [PAD_SLOT_ID, PAD_SLOT_ID, 30]
+
+
+@pytest.mark.parametrize(("sampled", "last_successor"), [(1, 99), (0, 42)])
+def test_dmtp7_context_successors_exclude_rejected_tokens(sampled, last_successor):
+    out = _run_prepare(
+        target_positions=[10, 11, 12, 13],
+        block_table_values=[0, 0, 7, 8, 9],
+        with_successors=True,
+        sampled=sampled,
+    )
+    assert out.context_successors[:5].tolist() == [21, last_successor, 0, 0, -1]
 
 
 def test_prepare_dflash_inputs_never_writes_the_null_block():

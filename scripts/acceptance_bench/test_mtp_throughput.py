@@ -35,7 +35,11 @@ def parse_args():
 
     model = parser.add_argument_group("model")
     model.add_argument("--model-dir", required=True)
-    model.add_argument(
+    external = model.add_mutually_exclusive_group()
+    external.add_argument(
+        "--mtp-draft-model", help="Use a standalone native MTP draft checkpoint"
+    )
+    external.add_argument(
         "--dspark-draft-model", help="Use this external DSpark draft with --model-dir"
     )
     model.add_argument("--num-spec-tokens", type=int, default=3)
@@ -157,8 +161,9 @@ def print_report(args, num_prompts, token_counts, elapsed, metrics):
     print("\n" + "=" * 60)
     method = "DSpark" if args.dspark_draft_model else "MTP"
     print(f"{method} Speculative Decoding - Single-call Throughput Report")
-    if args.dspark_draft_model:
-        print(f"Draft model:            {args.dspark_draft_model}")
+    draft_model = args.dspark_draft_model or args.mtp_draft_model
+    if draft_model:
+        print(f"Draft model:            {draft_model}")
     print("=" * 60)
     print(f"Model:                  {args.model_dir}")
     print(f"Dataset:                {args.dataset}")
@@ -261,6 +266,8 @@ def main():
     }
     if args.dspark_draft_model:
         speculative_config.update(method="dspark", model=args.dspark_draft_model)
+    elif args.mtp_draft_model:
+        speculative_config["model"] = args.mtp_draft_model
     llm_kwargs = {}
     if args.language_model_only:
         llm_kwargs["language_model_only"] = True

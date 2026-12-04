@@ -9,6 +9,30 @@ MTP is useful when:
 - Your model natively supports MTP.
 - You want model-based speculative decoding with minimal extra configuration.
 
+## DeepSpec drafts trained on Qwen3.8-27B
+
+Use the frozen target as the serving model and the DeepSpec `step_*` directory
+containing `config.json` and `model.safetensors` as the speculative model.
+The checkpoint can be loaded in place.
+
+| Checkpoint architecture | Method | Seven-token proposal |
+| --- | --- | --- |
+| `Qwen3DSparkModel` | `dspark` | Parallel block with a sequential Markov head |
+| `Qwen3DMTP7Model` | `dspark` | Parallel block with successor-conditioned context, slot convolutions and a Markov head |
+| `Qwen3MTP7Model` with `native_qwen_mtp=true` | `mtp` | One fine-tuned native MTP layer applied seven times |
+
+The following command serves DMTP7 with probabilistic draft sampling and block verification.
+
+```bash
+vllm serve /extra_panyu/hf/model/Qwen/Qwen3.8-27B \
+    --language-model-only \
+    --speculative-config '{"method":"dspark","model":"/extra_panyu/exp/DeepSpec/dmtp7_qwen3_8_27b_4k_record_sandwich_1norm_run1/step_9400","num_speculative_tokens":7,"draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+```
+
+For DMTP7, set `num_speculative_tokens` to the checkpoint's trained `block_size`.
+The DMTP7 implementation supports prefill context parallel size 1.
+For MTP7, specify the external step directory to select the fine-tuned weights.
+
 ## Gemma 4 Assistant Models
 
 Gemma 4 assistant checkpoints use vLLM's Gemma 4 MTP path. They are not generic

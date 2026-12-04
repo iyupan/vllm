@@ -89,6 +89,7 @@ _QWEN3_5_ARCHITECTURES = frozenset(
     {
         "Qwen3_5ForCausalLM",
         "Qwen3_5ForConditionalGeneration",
+        "Qwen3MTP7Model",
         "Qwen3_5MTP",
         "Qwen3_5MoeForCausalLM",
         "Qwen3_5MoeForConditionalGeneration",

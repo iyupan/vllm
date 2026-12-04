@@ -486,3 +486,34 @@ class DSparkSpeculator(DFlashSpeculator):
             self._sample_sequential_sharded(num_reqs, head_hidden)
         else:
             self._sample_sequential(num_reqs, head_hidden)
+
+
+class DMTP7Speculator(DSparkSpeculator):
+    _speculator_name = "DMTP7"
+
+    def __init__(self, vllm_config: VllmConfig, device: torch.device):
+        super().__init__(vllm_config, device)
+        self.context_successors: torch.Tensor = torch.zeros(
+            self.max_num_tokens, dtype=torch.int32, device=device
+        )
+        self._num_rejected = torch.zeros(
+            self.max_num_reqs, dtype=torch.int32, device=device
+        )
+
+    def _combine_context(self, aux: torch.Tensor, start: int) -> torch.Tensor:
+        projected = self.model.combine_hidden_states(aux)
+        return self.model.model.fuse_context(
+            projected, self.context_successors[start : start + aux.shape[0]]
+        )
+
+    def prepare_context_anchor(
+        self,
+        num_reqs: int,
+        query_start_loc: torch.Tensor,
+        num_rejected: torch.Tensor | None,
+    ) -> None:
+        assert num_rejected is not None
+        ends = query_start_loc[1 : num_reqs + 1] - num_rejected[:num_reqs]
+        # During graph replay padded requests can have an empty context.
+        indices = (ends - 1).clamp(0, self.hidden_states.shape[0] - 1).long()
+        self.model.model.anchors[:num_reqs].copy_(self.hidden_states[indices])
