@@ -15,13 +15,32 @@ DATA = Path("/extra_panyu/hf/data/datasets/mlabonne/open-perfectblend")
 LIMIT = int(os.environ.get("OPEN_PERFECTBLEND_MAX_TOKENS", "8192"))
 if not 0 < LIMIT <= 262144:
     raise ValueError("OPEN_PERFECTBLEND_MAX_TOKENS must be between 1 and 262144")
+MODEL_NAME = os.environ.get("OPEN_PERFECTBLEND_MODEL", "Qwen3.8-27B")
+if MODEL_NAME not in ("Qwen3.8-27B", "Qwen3.8-27B-FP8", "Qwen3.5-9B"):
+    raise ValueError(f"Unsupported Open PerfectBlend model: {MODEL_NAME}")
+MODEL = Path("/extra_panyu/hf/model/Qwen") / MODEL_NAME
 ROOT = (
     Path(__file__).resolve().parents[1]
-    / "generated_data/mlabonne/open-perfectblend/Qwen3.8-27B"
+    / "generated_data/mlabonne/open-perfectblend"
+    / MODEL_NAME
 )
-if LIMIT != 131072:
+MODE = os.environ.get("OPEN_PERFECTBLEND_MODE", "paired")
+if MODE not in ("paired", "non_thinking"):
+    raise ValueError(f"Unsupported Open PerfectBlend mode: {MODE}")
+MODES = ("thinking", "non_thinking") if MODE == "paired" else ("non_thinking",)
+AUDIT_DIR = "pairs" if MODE == "paired" else "samples"
+INDEX_DIR = "training_pairs" if MODE == "paired" else "training_samples"
+VALID_STATUS = "paired" if MODE == "paired" else "trainable"
+if LIMIT != 131072 or MODE != "paired":
     ROOT = ROOT.with_name(f"{ROOT.name}-max{LIMIT}")
-MODEL = Path("/extra_panyu/hf/model/Qwen/Qwen3.8-27B")
+if MODE != "paired":
+    ROOT = ROOT.with_name(f"{ROOT.name}-{MODE}")
+GROUP = os.environ.get("OPEN_PERFECTBLEND_GROUP")
+SPLIT_ROOT = ROOT / "random4-seed42"
+if GROUP is not None:
+    if GROUP not in ("1", "2", "3", "4"):
+        raise ValueError("OPEN_PERFECTBLEND_GROUP must be between 1 and 4")
+    ROOT = SPLIT_ROOT / f"group-{int(GROUP):02d}"
 REVISION = "af60f3c18201652a83a93f46fcfee1b646ba3df7"
 CHUNK = 512
 ROLES = {
@@ -57,6 +76,8 @@ def emit(rows, index):
 
 
 def prepare():
+    if GROUP is not None:
+        raise ValueError("Use split_open_perfectblend.py to prepare the four groups")
     snapshot = json.loads((DATA / "snapshot.json").read_text())
     assert snapshot["revision"] == REVISION
     (ROOT / "_inputs").mkdir(parents=True, exist_ok=True)
@@ -139,7 +160,7 @@ def prepare():
             counts=counts,
             sources=sources,
             pilot_count=len(pilot),
-            candidate_generations=2 * counts["prompts"],
+            candidate_generations=len(MODES) * counts["prompts"],
             files=snapshot["files"],
         ),
     )

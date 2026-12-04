@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Generate paired thinking/direct training examples with the native Qwen MTP."""
+"""Generate Open PerfectBlend training examples with the native Qwen MTP."""
 
 import fcntl
 import gzip
@@ -11,14 +11,34 @@ import shutil
 import time
 from collections import Counter
 
-from prepare_open_perfectblend import LIMIT, MODEL, REVISION, ROOT, dump, write_json
+from prepare_open_perfectblend import (
+    AUDIT_DIR,
+    INDEX_DIR,
+    LIMIT,
+    MODEL,
+    MODES,
+    REVISION,
+    ROOT,
+    VALID_STATUS,
+    dump,
+    write_json,
+)
 
 from vllm import LLM, SamplingParams
 from vllm.sampling_params import RequestOutputKind
 
 CONTEXT = 262144
-MODES = {
-    "thinking": dict(temperature=1.0, top_p=0.95, presence_penalty=0.0),
+TEMPLATE_OPTIONS = (
+    {"reasoning_effort": "xhigh"}
+    if "thinking" in MODES and MODEL.name.startswith("Qwen3.8-")
+    else {}
+)
+SAMPLING = {
+    "thinking": dict(
+        temperature=1.0,
+        top_p=0.95,
+        presence_penalty=1.5 if MODEL.name == "Qwen3.5-9B" else 0.0,
+    ),
     "non_thinking": dict(temperature=0.7, top_p=0.8, presence_penalty=1.5),
 }
 COMMON = dict(top_k=20, min_p=0.0, repetition_penalty=1.0)
@@ -60,7 +80,7 @@ def template(tok, messages, thinking):
         add_generation_prompt=True,
         return_dict=False,
         enable_thinking=thinking,
-        reasoning_effort="xhigh",
+        **TEMPLATE_OPTIONS,
     )
 
 
@@ -147,7 +167,7 @@ def generate_mode(llm, tok, rows, mode, name):
         params.append(
             SamplingParams(
                 **COMMON,
-                **MODES[mode],
+                **SAMPLING[mode],
                 seed=seed,
                 max_tokens=limit,
                 output_kind=RequestOutputKind.FINAL_ONLY,
@@ -232,8 +252,8 @@ def process(llm, tok, rows, name):
     eligible = []
     for r in allowed:
         if any(
-            len(template(tok, generation_messages(r), v)) >= CONTEXT
-            for v in [True, False]
+            len(template(tok, generation_messages(r), mode == "thinking")) >= CONTEXT
+            for mode in MODES
         ):
             excluded[r["prompt_id"]] = "prompt_context_limit"
         else:
@@ -243,10 +263,10 @@ def process(llm, tok, rows, name):
     keep, metrics = {}, {}
     for mode in MODES:
         keep[mode], metrics[mode] = generate_mode(llm, tok, eligible, mode, name)
-    paired = keep["thinking"] & keep["non_thinking"]
-    if name == "part-pilot" and not paired:
-        raise RuntimeError("Pilot yielded no complete training pair")
-    audit_path = ROOT / "pairs" / f"{name}.jsonl"
+    trainable = set.intersection(*keep.values())
+    if name == "part-pilot" and not trainable:
+        raise RuntimeError("Pilot yielded no trainable examples")
+    audit_path = ROOT / AUDIT_DIR / f"{name}.jsonl"
     tmp = audit_path.with_suffix(".tmp")
     with tmp.open("w") as handle:
         for r in rows:
@@ -254,16 +274,17 @@ def process(llm, tok, rows, name):
             rec = dict(
                 prompt_id=k,
                 source=r["source"],
-                status="paired" if k in paired else excluded.get(k, "incomplete"),
-                thinking_trainable=k in keep["thinking"],
-                non_thinking_trainable=k in keep["non_thinking"],
+                status=VALID_STATUS
+                if k in trainable
+                else excluded.get(k, "incomplete"),
+                **{f"{mode}_trainable": k in keep[mode] for mode in MODES},
             )
             handle.write(dump(rec) + "\n")
     tmp.replace(audit_path)
     stats = dict(
         part=name,
         inputs=len(rows),
-        paired=len(paired),
+        **{VALID_STATUS: len(trainable)},
         excluded=Counter(excluded.values()),
         modes=metrics,
         seconds=time.monotonic() - started,
@@ -272,7 +293,7 @@ def process(llm, tok, rows, name):
     if name == "part-pilot":
         from verify_open_perfectblend import check
 
-        (ROOT / "training_pairs").mkdir(exist_ok=True)
+        (ROOT / INDEX_DIR).mkdir(exist_ok=True)
         check(name, rows, {mode: Counter() for mode in MODES})
         assert all(m["records"] == len(rows) - len(excluded) for m in metrics.values())
     return stats
@@ -281,7 +302,7 @@ def process(llm, tok, rows, name):
 def run():
     inventory = json.loads((ROOT / "inventory.json").read_text())
     assert inventory["revision"] == REVISION
-    for sub in [*MODES, "pairs", "_done"]:
+    for sub in [*MODES, AUDIT_DIR, "_done"]:
         (ROOT / sub).mkdir(exist_ok=True)
     config = dict(
         dataset_revision=REVISION,
@@ -293,11 +314,11 @@ def run():
             (MODEL / "config.json").read_bytes()
         ).hexdigest(),
         engine=ENGINE,
-        modes=MODES,
+        modes={mode: SAMPLING[mode] for mode in MODES},
         shared_sampling=COMMON,
         max_tokens=LIMIT,
         seed_scheme="uint32(sha256(prompt_id)[:4], big)",
-        reasoning_effort="xhigh",
+        **TEMPLATE_OPTIONS,
     )
     path = ROOT / "run_config.json"
     if path.exists():
@@ -313,8 +334,13 @@ def run():
     totals = Counter()
     for x in all_stats.values():
         totals.update(
-            {"inputs": x["inputs"], "paired": x["paired"], "seconds": x["seconds"]}
+            {
+                "inputs": x["inputs"],
+                VALID_STATUS: x[VALID_STATUS],
+                "seconds": x["seconds"],
+            }
         )
+    reused_inputs = sum(x.get("reused_inputs", 0) for x in all_stats.values())
     pilot = json.loads((ROOT / "_inputs/pilot.json").read_text())
     pilot_ids = {r["prompt_id"] for r in pilot}
     expected = inventory["counts"]["prompts"]
@@ -326,11 +352,11 @@ def run():
         totals.update(
             {
                 "inputs": stats["inputs"],
-                "paired": stats["paired"],
+                VALID_STATUS: stats[VALID_STATUS],
                 "seconds": stats["seconds"],
             }
         )
-        rate = totals["inputs"] / totals["seconds"]
+        rate = (totals["inputs"] - reused_inputs) / totals["seconds"]
         progress = dict(
             **totals,
             expected=expected,

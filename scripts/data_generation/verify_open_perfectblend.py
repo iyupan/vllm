@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Verify paired Open PerfectBlend generation against its input manifest."""
+"""Verify Open PerfectBlend generation against its input manifest."""
 
 import argparse
 import gzip
@@ -10,9 +10,17 @@ import os
 import time
 from collections import Counter
 
-from prepare_open_perfectblend import LIMIT, REVISION, ROOT, dump, write_json
-
-MODES = ("thinking", "non_thinking")
+from prepare_open_perfectblend import (
+    AUDIT_DIR,
+    INDEX_DIR,
+    LIMIT,
+    MODES,
+    REVISION,
+    ROOT,
+    VALID_STATUS,
+    dump,
+    write_json,
+)
 
 
 def records(path):
@@ -22,11 +30,11 @@ def records(path):
 
 def check(name, original, hist):
     summary = json.loads((ROOT / "_done" / f"{name}.json").read_text())
-    pairs = records(ROOT / "pairs" / f"{name}.jsonl")
-    assert len(original) == len(pairs) == summary["inputs"]
+    audit = records(ROOT / AUDIT_DIR / f"{name}.jsonl")
+    assert len(original) == len(audit) == summary["inputs"]
     refs = {r["prompt_id"]: r for r in original}
     assert len(refs) == len(original)
-    assert [r["prompt_id"] for r in pairs] == list(refs)
+    assert [r["prompt_id"] for r in audit] == list(refs)
     ids = None
     for mode in MODES:
         data = records(ROOT / mode / f"{name}.jsonl")
@@ -63,18 +71,18 @@ def check(name, original, hist):
             assert r["trainable"] == valid
             if valid:
                 trained.add(key)
-        assert trained == {r["prompt_id"] for r in pairs if r[mode + "_trainable"]}
+        assert trained == {r["prompt_id"] for r in audit if r[mode + "_trainable"]}
     clean = set()
-    for r in pairs:
-        valid = r["thinking_trainable"] and r["non_thinking_trainable"]
-        assert valid == (r["status"] == "paired")
+    for r in audit:
+        valid = all(r[f"{mode}_trainable"] for mode in MODES)
+        assert valid == (r["status"] == VALID_STATUS)
         if valid:
             clean.add(r["prompt_id"])
-    assert len(clean) == summary["paired"]
+    assert len(clean) == summary[VALID_STATUS]
     assert set(ids) == {
-        r["prompt_id"] for r in pairs if r["status"] in ("paired", "incomplete")
+        r["prompt_id"] for r in audit if r["status"] in (VALID_STATUS, "incomplete")
     }
-    index = ROOT / "training_pairs" / f"{name}.jsonl"
+    index = ROOT / INDEX_DIR / f"{name}.jsonl"
     tmp = index.with_suffix(f".{os.getpid()}.tmp")
     with tmp.open("w") as stream:
         for offset, key in enumerate(ids):
@@ -95,7 +103,7 @@ def main():
     args = parser.parse_args()
     inventory = json.loads((ROOT / "inventory.json").read_text())
     assert inventory["revision"] == REVISION
-    (ROOT / "training_pairs").mkdir(exist_ok=True)
+    (ROOT / INDEX_DIR).mkdir(exist_ok=True)
     pilot = json.loads((ROOT / "_inputs/pilot.json").read_text())
     pilot_ids = {r["prompt_id"] for r in pilot}
     names = ["part-pilot"] + [f"part-{i:05}" for i in range(inventory["parts"])]
@@ -109,7 +117,7 @@ def main():
     metrics = {mode: Counter() for mode in MODES}
     hist = {mode: Counter() for mode in MODES}
     last = (-1, -1, -1)
-    seconds = output_bytes = 0
+    seconds = output_bytes = reused_inputs = 0
     for name in names:
         if args.watch:
             while not (ROOT / "_done" / f"{name}.json").is_file():
@@ -129,11 +137,13 @@ def main():
                         items.append(row)
         stats = check(name, items, hist)
         seconds += stats["seconds"]
+        reused_inputs += stats.get("reused_inputs", 0)
         output_bytes += sum(m["bytes"] for m in stats["modes"].values())
-        totals.update(dict(inputs=len(items), paired=stats["paired"]))
+        totals.update({"inputs": len(items), VALID_STATUS: stats[VALID_STATUS]})
         totals.update(stats["excluded"])
         for mode in MODES:
             m = stats["modes"][mode]
+            metrics[mode]["reused_output_tokens"] += m.get("reused_output_tokens", 0)
             metrics[mode]["at_output_limit"] += m.get(
                 "at_output_limit", m.get("at_128k", 0)
             )
@@ -152,6 +162,7 @@ def main():
             )
         if args.watch:
             expected = inventory["counts"]["prompts"]
+            generated = totals["inputs"] - reused_inputs
             write_json(
                 ROOT / "verified_progress.json",
                 dict(
@@ -161,15 +172,17 @@ def main():
                     projected_output_bytes=round(
                         output_bytes * expected / totals["inputs"]
                     ),
-                    estimated_remaining_days=seconds
-                    * (expected / totals["inputs"] - 1)
-                    / 86400,
+                    estimated_remaining_days=(
+                        seconds * (expected - totals["inputs"]) / generated / 86400
+                        if generated
+                        else None
+                    ),
                     updated_unix=time.time(),
                 ),
             )
     if not args.part:
         assert totals["inputs"] == inventory["counts"]["prompts"]
-        assert metrics["thinking"]["records"] == metrics["non_thinking"]["records"]
+        assert len({m["records"] for m in metrics.values()}) == 1
         for mode in MODES:
             m = metrics[mode]
             ordered = sorted(hist[mode].items())
@@ -181,7 +194,11 @@ def main():
                         m[label] = length
                         break
             m["over_32k_fraction"] = m["over_32k"] / m["records"]
-            m["tokens_per_second"] = m["output_tokens"] / m["seconds"]
+            m["tokens_per_second"] = (
+                (m["output_tokens"] - m["reused_output_tokens"]) / m["seconds"]
+                if m["seconds"]
+                else None
+            )
         write_json(
             ROOT / ("live_verified.json" if args.watch else "verified.json"),
             dict(totals=totals, modes=metrics),
