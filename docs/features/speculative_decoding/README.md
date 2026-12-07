@@ -126,6 +126,11 @@ object; they are not an exhaustive schema reference.
 For more details, see the generated [engine arguments reference](../../configuration/engine_args.md)
 and the API docs for [vllm.config.SpeculativeConfig][].
 
+For a DeepSpec checkpoint with architecture `Qwen3DFlash2Model`, use
+`method="dflash"` and point `model` to the draft checkpoint directory. A
+checkpoint trained with `block_size=8` uses `num_speculative_tokens=7`.
+The first block position holds the anchor token.
+
 ### Common keys
 
 These keys are commonly used across speculative decoding setups, though some

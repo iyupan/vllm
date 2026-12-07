@@ -1898,7 +1898,8 @@ def test_draft_model_enables_async_scheduling_by_default():
     assert cfg.scheduler_config.async_scheduling is True
 
 
-def test_dflash_allows_async_scheduling(tmp_path: Path):
+@pytest.mark.parametrize("architecture", ["DFlash2DraftModel", "Qwen3DFlash2Model"])
+def test_dflash_allows_async_scheduling(tmp_path: Path, architecture: str):
     """DFlash must stay async-schedulable: it was the only parallel-drafting
     method excluded from the allowlist."""
     from transformers import LlamaConfig
@@ -1918,26 +1919,28 @@ def test_dflash_allows_async_scheduling(tmp_path: Path):
         target_path / "config.json",
         LlamaConfig(architectures=["LlamaForCausalLM"], **common).to_dict(),
     )
-    _write_json(
-        draft_path / "config.json",
-        dict(
-            common,
-            architectures=["DFlash2DraftModel"],
-            model_type="qwen3",
-            num_hidden_layers=1,
-            layer_types=["sliding_attention"],
-            sliding_window=128,
-            dflash_config=dict(
-                block_size=4,
-                mask_token_id=255,
-                target_layer_ids=[0],
-                conv_group_size=2,
-                conv_kernel_size=2,
-                selector_rank=8,
-                selector_top_k=4,
-            ),
-        ),
+    geometry = dict(
+        block_size=4,
+        mask_token_id=255,
+        target_layer_ids=[0],
+        conv_group_size=2,
+        conv_kernel_size=2,
+        selector_rank=8,
+        selector_top_k=4,
     )
+    draft = dict(
+        common,
+        architectures=[architecture],
+        model_type="qwen3",
+        num_hidden_layers=1,
+        layer_types=["sliding_attention"],
+        sliding_window=128,
+    )
+    if architecture == "Qwen3DFlash2Model":
+        draft.update(geometry)
+    else:
+        draft["dflash_config"] = geometry
+    _write_json(draft_path / "config.json", draft)
     parallel_config = ParallelConfig(distributed_executor_backend="uni")
     model_config = ModelConfig(
         model=str(target_path), tokenizer_mode="skip", max_model_len=2048
@@ -1959,6 +1962,8 @@ def test_dflash_allows_async_scheduling(tmp_path: Path):
         speculative_config=speculative_config,
     )
 
+    assert isinstance(speculative_config.speculator_config, DFlash2SpeculatorConfig)
+    assert speculative_config.draft_model_config.hf_config.dflash_config == geometry
     assert speculative_config.method == "dflash"
     assert cfg.scheduler_config.async_scheduling is True
 

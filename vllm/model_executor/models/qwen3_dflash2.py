@@ -20,7 +20,7 @@ from .qwen3_dflash import (
     DFlashQwen3ForCausalLM,
     DFlashQwen3Model,
 )
-from .utils import maybe_prefix
+from .utils import WeightsMapper, maybe_prefix
 
 
 @triton.jit
@@ -509,6 +509,16 @@ class CandidateSelector(nn.Module):
 
 class DFlash2Qwen3Model(DFlashQwen3Model):
     decoder_layer_cls = DFlash2Qwen3DecoderLayer
+    hf_to_vllm_mapper = DFlashQwen3Model.hf_to_vllm_mapper | WeightsMapper(
+        orig_to_new_suffix={
+            "_conv.delta_weight": "_conv.kernel_projection.weight",
+        },
+        orig_to_new_prefix={
+            "selector.predecessor.weight": "candidate_selector.predecessor_codebook",
+            "selector.successor.weight": "candidate_selector.successor_codebook",
+            "selector.projection.weight": "candidate_selector.hidden_projection.weight",
+        },
+    )
 
     def __init__(
         self,

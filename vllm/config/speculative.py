@@ -799,6 +799,26 @@ class SpeculativeConfig:
             # Qwen3 DSpark drafts reuse the DeepSeek-V4 DSpark architecture name.
             hf_config.update({"architectures": ["Qwen3DSparkModel"]})
             return hf_config
+        if initial_architecture == "Qwen3DFlash2Model":
+            # DeepSpec stores its DFlash2 settings at the top level.
+            hf_config.update(
+                {
+                    "architectures": ["DFlash2DraftModel"],
+                    "dflash_config": {
+                        key: getattr(hf_config, key)
+                        for key in (
+                            "block_size",
+                            "conv_group_size",
+                            "conv_kernel_size",
+                            "mask_token_id",
+                            "selector_rank",
+                            "selector_top_k",
+                            "target_layer_ids",
+                        )
+                    },
+                }
+            )
+            return hf_config
         if initial_architecture == "DFlash2DraftModel" and getattr(
             hf_config, "no_rope_layers", None
         ):
