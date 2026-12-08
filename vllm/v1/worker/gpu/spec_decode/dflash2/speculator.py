@@ -31,6 +31,8 @@ def _selector_walk_kernel(
     BLOCK_K: tl.constexpr,
     SAMPLE_PROBABILISTIC: tl.constexpr,
     USE_FP64: tl.constexpr,
+    FIRST_STEP: tl.constexpr,
+    TOKEN_STRIDE: tl.constexpr,
 ):
     row = tl.program_id(0)
     offsets = tl.arange(0, BLOCK_K)
@@ -62,7 +64,7 @@ def _selector_walk_kernel(
             scores,
             candidates,
             mask & valid,
-            spec_step_seed(seed, step),
+            spec_step_seed(seed, FIRST_STEP + step),
             sample_pos,
             temperature if SAMPLE_PROBABILISTIC else 0.0,
             IS_DRAFTING=True,
@@ -75,7 +77,11 @@ def _selector_walk_kernel(
             mask=mask & valid,
         )
         token = tl.load(candidate_ptr + candidate_base + index, mask=valid, other=0)
-        tl.store(tokens_ptr + flat, token, mask=valid)
+        tl.store(
+            tokens_ptr + row * TOKEN_STRIDE + step,
+            token,
+            mask=valid,
+        )
         previous = index
 
 
@@ -116,8 +122,14 @@ class CandidateSampler:
     """The shared DFlash2/LiLiCorr candidate walk and realized proposal cache."""
 
     def __init__(
-        self, max_num_reqs: int, num_steps: int, top_k: int, device: torch.device
+        self,
+        max_num_reqs: int,
+        num_steps: int,
+        top_k: int,
+        device: torch.device,
+        first_step: int = 0,
     ):
+        self.first_step = first_step
         self.num_steps = num_steps
         self.top_k = top_k
         self.scores = torch.empty(
@@ -158,6 +170,8 @@ class CandidateSampler:
             BLOCK_K=block_k,
             SAMPLE_PROBABILISTIC=draft_logits is not None,
             USE_FP64=use_fp64,
+            FIRST_STEP=self.first_step,
+            TOKEN_STRIDE=draft_tokens.stride(0),
             num_warps=1,
         )
 
@@ -178,7 +192,7 @@ class CandidateSampler:
     ) -> None:
         block_k = triton.next_power_of_2(self.top_k)
         _cache_draft_logits_kernel[(num_sample,)](
-            draft_logits.values,
+            draft_logits.values[:, self.first_step :],
             self.cached_candidate_ids,
             candidate_ids,
             self.scores,
@@ -196,13 +210,18 @@ class CandidateSampler:
 class DFlash2Speculator(DFlashSpeculator):
     _speculator_name = "DFlash2"
     _candidate_top_k_key = "selector_top_k"
+    first_candidate_step = 0
 
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
         super().__init__(vllm_config, device)
         draft_config = self.draft_model_config.hf_config.dflash_config
         self.top_k = int(draft_config[self._candidate_top_k_key])
         self.candidate_sampler = CandidateSampler(
-            self.max_num_reqs, self.num_speculative_steps, self.top_k, device
+            self.max_num_reqs,
+            self.num_speculative_steps - self.first_candidate_step,
+            self.top_k,
+            device,
+            first_step=self.first_candidate_step,
         )
 
     def draft_logits_spec(self, vllm_config: VllmConfig) -> tuple[torch.dtype, float]:
@@ -228,34 +247,35 @@ class DFlash2Speculator(DFlashSpeculator):
             cudagraph_runtime_mode,
         )
         num_sample = num_reqs * self.num_speculative_steps
-        hidden_states = last_hidden_states[self.sample_indices[:num_sample]].view(
-            num_reqs, self.num_speculative_steps, -1
-        )
+        first = self.first_candidate_step
+        indices = self.sample_indices[:num_sample].view(num_reqs, -1)[:, first:]
+        hidden_states = last_hidden_states[indices]
         candidate_ids, unary_logits = self.model.compute_candidates(
             hidden_states.flatten(0, 1)
         )
-        candidate_ids = candidate_ids.view(
-            num_reqs, self.num_speculative_steps, self.top_k
-        )
+        candidate_ids = candidate_ids.view(num_reqs, -1, self.top_k)
         unary_logits = unary_logits.view_as(candidate_ids)
         scores = self._score_candidates(candidate_ids, unary_logits, hidden_states)
+        idx_mapping = (
+            self.sample_idx_mapping[:num_sample].view(num_reqs, -1)[:, first:].flatten()
+        )
         self.candidate_sampler.sample(
             candidate_ids,
             scores,
             num_reqs,
-            self.sample_pos,
-            self.sample_idx_mapping,
+            self.sample_pos[:num_sample].view(num_reqs, -1)[:, first:],
+            idx_mapping,
             self.temperature,
             self.seeds,
-            self.draft_tokens,
+            self.draft_tokens[:, first:],
             self.draft_logits,
             self.use_fp64_gumbel,
         )
         if self.enable_adaptive_verification:
             self._maybe_predict_acceptance(
                 self.candidate_sampler.scores[:num_reqs].flatten(0, 1),
-                self.sample_idx_mapping[:num_sample],
-                self.sample_col[:num_sample],
+                idx_mapping,
+                self.sample_col[:num_sample].view(num_reqs, -1)[:, first:].flatten(),
             )
 
     def _score_candidates(
@@ -265,9 +285,8 @@ class DFlash2Speculator(DFlashSpeculator):
         hidden_states: torch.Tensor,
     ) -> torch.Tensor:
         num_reqs = candidate_ids.shape[0]
-        anchor_token_ids = self.input_buffers.input_ids[
-            : num_reqs * self.num_query_per_req : self.num_query_per_req
-        ]
+        queries = self.input_buffers.input_ids[: num_reqs * self.num_query_per_req]
+        anchor_token_ids = queries.view(num_reqs, -1)[:, self.first_candidate_step]
         return self.model.model.candidate_selector(
             candidate_ids, unary_logits, hidden_states, anchor_token_ids
         )

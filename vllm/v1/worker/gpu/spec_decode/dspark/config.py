@@ -154,15 +154,51 @@ class DSparkSpeculatorConfig(DFlashSpeculatorConfig):
         return super().pcp_unsupported_reason(parallel_config)
 
 
+def dmtp7_layout(config) -> str:
+    default = (
+        "predecessor" if getattr(config, "predecessor_slots", False) else "original"
+    )
+    layout = getattr(config, "layout", default)
+    if layout not in ("original", "hidden", "predecessor"):
+        raise ValueError(f"Unknown DMTP7 layout {layout!r}")
+    return layout
+
+
 class DMTP7SpeculatorConfig(DSparkSpeculatorConfig):
     speculator_class = (
         "vllm.v1.worker.gpu.spec_decode.dspark.speculator.DMTP7Speculator"
     )
     supports_pcp = False
 
+    def __init__(self, spec_config: "SpeculativeConfig"):
+        super().__init__(spec_config)
+        self.supports_watermarking = not getattr(
+            spec_config.draft_model_config.hf_config, "use_selector", False
+        )
+
     @classmethod
     def apply_options(cls, spec: "SpeculativeConfig") -> None:
         super().apply_options(spec)
-        width = spec.draft_model_config.hf_config.block_size
+        config = spec.draft_model_config.hf_config
+        dmtp7_layout(config)
+        if getattr(config, "use_selector", False):
+            if (
+                not 1 <= config.selector_top_k <= config.vocab_size
+                or config.selector_rank < 1
+            ):
+                raise ValueError("Invalid DMTP7 selector dimensions")
+            if config.vocab_size != spec.target_model_config.get_vocab_size():
+                raise ValueError(
+                    "DMTP7 selector requires a shared target and draft vocabulary"
+                )
+        width = config.block_size
         if spec.num_speculative_tokens != width:
             raise ValueError(f"DMTP7 slot convolution requires {width} draft tokens")
+
+    def hash_factors(self) -> list[Any]:
+        config = self.spec_config.draft_model_config.hf_config
+        return [
+            *super().hash_factors(),
+            dmtp7_layout(config),
+            getattr(config, "use_selector", False),
+        ]

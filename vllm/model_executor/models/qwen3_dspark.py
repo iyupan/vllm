@@ -207,15 +207,19 @@ class Qwen3DSparkModel(DFlashQwen3Model):
         draft_vocab_size = (
             getattr(config, "draft_vocab_size", None) or config.vocab_size
         )
-        self.markov_head = DSparkMarkovHead(
-            config.vocab_size,
-            draft_vocab_size,
-            config.markov_rank,
-            prefix=maybe_prefix(prefix, "markov_head"),
-            quant_config=self.quant_config,
-            retain_weight_for_gather=(
-                getattr(config, "dspark_draft_topk", None) is not None
-            ),
+        self.markov_head = (
+            None
+            if getattr(config, "use_selector", False)
+            else DSparkMarkovHead(
+                config.vocab_size,
+                draft_vocab_size,
+                config.markov_rank,
+                prefix=maybe_prefix(prefix, "markov_head"),
+                quant_config=self.quant_config,
+                retain_weight_for_gather=(
+                    getattr(config, "dspark_draft_topk", None) is not None
+                ),
+            )
         )
         self.confidence_head: DSparkConfidenceHead | None = None
         if getattr(config, "enable_confidence_head", False):

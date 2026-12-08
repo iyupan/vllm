@@ -7,12 +7,15 @@ import torch.nn.functional as F
 from torch import nn
 from transformers import Qwen3Config
 
+from vllm.compilation.backends import set_model_tag
 from vllm.config import VllmConfig
 from vllm.model_executor.layers.layernorm import RMSNorm
 from vllm.v1.worker.gpu.spec_decode.dspark.config import DMTP7SpeculatorConfig
 
 from .qwen3_dflash import DFlashQwen3DecoderLayer
+from .qwen3_dflash2 import CANDIDATE_SELECTOR_WEIGHTS, CandidateSelector
 from .qwen3_dspark import Qwen3DSparkForCausalLM, Qwen3DSparkModel
+from .utils import maybe_prefix
 
 
 class SlotConv(nn.Module):
@@ -83,11 +86,22 @@ class DMTP7DecoderLayer(DFlashQwen3DecoderLayer):
 
 class Qwen3DMTP7Model(Qwen3DSparkModel):
     decoder_layer_cls = DMTP7DecoderLayer
+    hf_to_vllm_mapper = Qwen3DSparkModel.hf_to_vllm_mapper | CANDIDATE_SELECTOR_WEIGHTS
 
-    def __init__(self, *, vllm_config: VllmConfig, **kwargs):
-        super().__init__(vllm_config=vllm_config, **kwargs)
+    def __init__(self, *, vllm_config: VllmConfig, prefix: str = "", **kwargs):
+        super().__init__(vllm_config=vllm_config, prefix=prefix, **kwargs)
         config = self.config
         hidden = config.hidden_size
+        if getattr(config, "use_selector", False):
+            with set_model_tag("dmtp7_candidate_selector"):
+                self.candidate_selector = CandidateSelector(
+                    hidden_size=hidden,
+                    vocab_size=config.vocab_size,
+                    rank=config.selector_rank,
+                    top_k=config.selector_top_k,
+                    params_dtype=vllm_config.model_config.dtype,
+                    prefix=maybe_prefix(prefix, "candidate_selector"),
+                )
         self.prev_norm = RMSNorm(hidden, eps=config.rms_norm_eps)
         self.emb_norm = RMSNorm(hidden, eps=config.rms_norm_eps)
         self.prev_proj = nn.Linear(2 * hidden, hidden, bias=False)

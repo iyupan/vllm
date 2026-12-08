@@ -32,6 +32,7 @@ def _run_prepare(
     draft_dcp_size: int | None = None,
     num_scheduled_tokens: int = 4,
     with_successors: bool = False,
+    predecessor_slots: bool = False,
     sampled: int = 1,
 ):
     device = torch.device(current_platform.device_type)
@@ -92,6 +93,7 @@ def _run_prepare(
 
     draft = SimpleNamespace(
         vllm_config=VllmConfig(),
+        predecessor_slots=predecessor_slots,
         input_buffers=input_buffers,
         context_positions=context_positions,
         context_successors=torch.full_like(context_positions, -1)
@@ -105,6 +107,7 @@ def _run_prepare(
         seeds=seeds,
         hidden_states=torch.zeros(4, 1, device=device),
         prepare_context_anchor=lambda *args: None,
+        prepare_native_prefix=lambda *args, **kwargs: None,
         query_cudagraph_manager=None,
         dp_size=1,
         dp_rank=0,
@@ -221,6 +224,20 @@ def test_dmtp7_context_successors_exclude_rejected_tokens(sampled, last_successo
         sampled=sampled,
     )
     assert out.context_successors[:5].tolist() == [21, last_successor, 0, 0, -1]
+
+
+def test_dmtp7_predecessor_slots_shift_attention_but_keep_prediction_positions():
+    out = _run_prepare(
+        target_positions=[10, 11, 12, 13],
+        block_table_values=[0, 0, 7, 8, 9],
+        with_successors=True,
+        predecessor_slots=True,
+    )
+    assert out.input_buffers.positions[:3].tolist() == [11, 12, 13]
+    assert out.input_buffers.seq_lens[0].item() == 14
+    assert out.query_slot_mapping[:3].tolist() == [31, 32, 33]
+    assert out.context_slot_mapping[:4].tolist() == [30, 31, PAD_SLOT_ID, PAD_SLOT_ID]
+    assert out.sample_pos[:3].tolist() == [13, 14, 15]
 
 
 def test_prepare_dflash_inputs_never_writes_the_null_block():

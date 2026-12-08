@@ -37,6 +37,7 @@ logger = init_logger(__name__)
 
 
 class DFlashSpeculator(DraftModelSpeculator):
+    predecessor_slots = False
     _speculator_name = "DFlash"  # For logging, so we can share methods with subclasses
 
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
@@ -457,6 +458,17 @@ class DFlashSpeculator(DraftModelSpeculator):
         """Publish context features required by a draft's candidate head. Runs
         inside the FULL graph, so it must not sync with the host."""
 
+    def prepare_native_prefix(
+        self,
+        input_batch: InputBatch,
+        last_hidden_states: torch.Tensor,
+        num_rejected: torch.Tensor,
+        num_reqs: int,
+        *,
+        use_cache: bool,
+    ) -> None:
+        """Optional causal predictor for drafts with a second known query token."""
+
     def supports_batch_sharded_draft_logits(self) -> bool:
         # Every draft logits write goes through sample_draft.
         return True
@@ -520,6 +532,9 @@ class DFlashSpeculator(DraftModelSpeculator):
             )
             # DFlash processes all speculative tokens in one forward pass,
             # so the real token count is num_query_tokens.
+            self.prepare_native_prefix(
+                input_batch, last_hidden_states, num_rejected, num_reqs, use_cache=False
+            )
             self._prepare_eplb_forward(num_query_tokens)
             self._generate_draft(
                 num_reqs,
@@ -572,8 +587,12 @@ class DFlashSpeculator(DraftModelSpeculator):
                 self.sample_from_anchor,
                 num_reqs,
                 self.context_successors,
+                self.predecessor_slots,
             )
 
+        self.prepare_native_prefix(
+            input_batch, last_hidden_states, num_rejected, num_reqs, use_cache=True
+        )
         if num_speculative_tokens == 0:
             # No drafts are needed: store the context K/V to keep the drafter in
             # sync, and skip the query pass.
@@ -771,6 +790,7 @@ def _prepare_dflash_inputs_kernel(
     max_model_len,
     cp_rank,
     num_reqs,
+    PREDECESSOR_SLOTS: tl.constexpr,
     SAMPLE_FROM_ANCHOR: tl.constexpr,
     PAD_SLOT_ID: tl.constexpr,
     CP_SIZE: tl.constexpr,
@@ -869,7 +889,10 @@ def _prepare_dflash_inputs_kernel(
     tl.store(out_context_slot_mapping_ptr + ctx_start + j, ctx_slot, mask=is_ctx)
 
     # --- Query positions / input_ids / slots ---
-    query_pos = last_valid_pos + 1 + query_off
+    # A predecessor-layout slot replaces the last context row for this pass.
+    # Its predicted token and RNG position are the same as in the original layout.
+    query_start = last_valid_pos + 1 - PREDECESSOR_SLOTS
+    query_pos = query_start + query_off
     query_idx = query_base + query_off
     is_bonus = is_query & (query_off == 0)
     input_id = tl.where(is_bonus, bonus_token, parallel_drafting_token_id)
@@ -913,7 +936,7 @@ def _prepare_dflash_inputs_kernel(
     sample_off = 0 if SAMPLE_FROM_ANCHOR else 1
     is_sample = is_query & (query_off >= sample_off)
     sample_idx = req_idx * num_speculative_steps + (query_off - sample_off)
-    sample_pos = query_pos + 1 if SAMPLE_FROM_ANCHOR else query_pos
+    sample_pos = last_valid_pos + 2 + query_off if SAMPLE_FROM_ANCHOR else query_pos
     tl.store(out_sample_indices_ptr + sample_idx, query_idx, mask=is_sample)
     tl.store(out_sample_pos_ptr + sample_idx, sample_pos, mask=is_sample)
     tl.store(out_sample_idx_mapping_ptr + sample_idx, req_state_idx, mask=is_sample)
@@ -925,7 +948,7 @@ def _prepare_dflash_inputs_kernel(
         # tokens this step.
         tl.store(
             out_seq_lens_ptr + req_idx,
-            tl.minimum(last_valid_pos + 1 + num_query_per_req, max_model_len),
+            tl.minimum(query_start + num_query_per_req, max_model_len),
         )
         # Copy sampling state.
         tl.store(
@@ -973,6 +996,7 @@ def prepare_dflash_inputs(
     sample_from_anchor: bool = False,
     num_reqs_override: int | None = None,
     context_successors: torch.Tensor | None = None,
+    predecessor_slots: bool = False,
 ) -> None:
     num_reqs = input_batch.num_reqs if num_reqs_override is None else num_reqs_override
     assert num_reqs <= input_batch.num_reqs
@@ -1019,6 +1043,7 @@ def prepare_dflash_inputs(
         max_model_len,
         cp_rank,
         num_reqs,
+        PREDECESSOR_SLOTS=int(predecessor_slots),
         SAMPLE_FROM_ANCHOR=sample_from_anchor,
         PAD_SLOT_ID=PAD_SLOT_ID,
         CP_SIZE=cp_size,

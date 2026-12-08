@@ -55,7 +55,7 @@ class SpeculatorConfig:
     # The draft model has its own vocabulary, which must match the target's.
     draft_has_own_vocab: ClassVar[bool] = False
 
-    supports_watermarking: ClassVar[bool] = False
+    supports_watermarking: bool = False
     # Prefill context parallelism.
     supports_pcp: ClassVar[bool] = False
 

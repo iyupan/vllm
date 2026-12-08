@@ -6,6 +6,7 @@
 | --- | --- |
 | 找模型、比较采样参数、复核接受长度或得分 | [投机评测与 DeepSpec 检查点](benchmarks.md) |
 | 给新模型或新 step 选择测试参数并入表 | [CSV 对应的测试参数与入表步骤](benchmarks.md#csv-对应的测试参数与入表步骤) |
+| 识别 DMTP7 的 selector、布局并启动七步推理 | [DMTP7 checkpoint 识别、启动命令与验证记录](dmtp7_inference.md) |
 | 用脚本筛选历次四数据集结果 | [接受长度、得分、吞吐量 CSV](acceptance_results.csv)，每行是一份工作簿中的一个模型配置 |
 | 读取有效训练样本、恢复某个分组、查看 MTP 开关对照 | [Open PerfectBlend 数据生成记录](generation.md) |
 | 找分支、代码变更或环境 | 见下方开发时间线及[脚本入口](../README.md) |

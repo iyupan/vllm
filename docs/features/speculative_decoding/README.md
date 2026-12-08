@@ -131,6 +131,24 @@ For a DeepSpec checkpoint with architecture `Qwen3DFlash2Model`, use
 checkpoint trained with `block_size=8` uses `num_speculative_tokens=7`.
 The first block position holds the anchor token.
 
+For a full-attention DeepSpec `QwenDMTPResidualModel` checkpoint, select
+`method="dflash"` and use the matching dense Qwen target with its native MTP
+weights. Point `model` at the training step directory containing
+`config.json` and `model.safetensors`. With `block_size=8`, native MTP
+proposes the first token. The draft conditions on that sampled token and its
+MTP hidden state to propose six more. For probability-ratio block verification
+use `draft_sample_method="probabilistic"` and `rejection_sample_method="block"`.
+
+For a DeepSpec `Qwen3DMTP7Model` checkpoint, use `method="dspark"` with
+`num_speculative_tokens` equal to the checkpoint's `block_size` (typically 7).
+The draft reads `layout` and `use_selector` from its checkpoint. The
+`original` layout fuses each context row with its successor token. The
+`hidden` layout does this only for the first query slot. The `predecessor`
+layout starts the query block one position earlier and hides that context row
+during the proposal. With `use_selector=true`, each slot rescores the
+checkpoint's top-k candidates using the previously selected token, and
+probabilistic verification uses that conditional distribution.
+
 ### Common keys
 
 These keys are commonly used across speculative decoding setups, though some

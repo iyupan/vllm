@@ -83,6 +83,8 @@ Qwen3.8-27B 的原生 MTP 层使用 full attention，主模型常规返回的 hi
 
 检查点根目录为 `/extra_panyu/exp/DeepSpec/`，草稿目录使用 `<训练名称>/step_<步数>`。以固定步数及权重摘要识别实验；`step_latest` 会随训练变化，历史已测步数也可能被轮转。近期盘点中还找到 run3 的 2800 步、sum1_run1 的 4800 步；这两项未纳入当时指定的 sTV 补测。已测配置与得分见 CSV。
 
+新 DMTP7 草稿的布局、selector、已验证的固定步数和单条推理命令见 [DMTP7 checkpoint 识别与推理](dmtp7_inference.md)。
+
 本地 DSpark、DMTP7 和 DFlash2 使用 mask ID `248063`；公开 Qwen3.8 Red Hat DSpark 为 `248077`，Inco DFlash2 为 `248070`。DeepSpec DFlash2 的 `block_size=8` 由一个锚点和七个草稿位置组成。vLLM 将训练配置顶层字段映射到 `dflash_config`，并将卷积和 selector 权重名称映射至运行时实现。DeepSpec 训练状态分片用于续训，推理加载主干、草稿配置及 `model.safetensors`。[DFlash2 模型实现](../../vllm/model_executor/models/qwen3_dflash2.py) · [最初七步测试驱动](../output/think-temp1-p08-k100-deepspec7/deepspec7_suite.py)
 
 ### sTV 检查点结果

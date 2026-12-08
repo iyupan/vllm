@@ -149,3 +149,112 @@ def test_deepseek_v4_mtp_hidden_buffer_skips_dspark(method, expected):
         spec_config = SpeculativeConfig.__new__(SpeculativeConfig)
         object.__setattr__(spec_config, "method", method)
     assert needs_mtp_hidden_buffer(spec_config) is expected
+
+
+def test_dmtp7_selector_accepts_token_at_tied_topk_boundary(tmp_path, vllm_runner):
+    """Only the trained selector gives the target's token the winning score."""
+    from safetensors.torch import save_file
+    from transformers import Qwen3Config, Qwen3ForCausalLM
+
+    from vllm import SamplingParams
+
+    hidden, vocab, rank, k = 64, 128, 16, 4
+    config = Qwen3Config(
+        hidden_size=hidden,
+        intermediate_size=128,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=32,
+        vocab_size=vocab,
+        tie_word_embeddings=False,
+        max_position_embeddings=256,
+    )
+    # Match the full-vocabulary torch.topk in training when all logits tie.
+    expected = (
+        torch.zeros(7, vocab, device=DEVICE_TYPE, dtype=torch.bfloat16)
+        .topk(k)
+        .indices[0, -1]
+        .item()
+    )
+    target = Qwen3ForCausalLM(config).to(torch.bfloat16)
+    with torch.no_grad():
+        for name, param in target.named_parameters():
+            param.fill_(1 if "norm" in name or "embed_tokens" in name else 0)
+        target.lm_head.weight[expected].fill_(1)
+    target.save_pretrained(tmp_path / "target")
+
+    config.update(
+        dict(
+            architectures=["Qwen3DMTP7Model"],
+            num_hidden_layers=1,
+            layer_types=["full_attention"],
+            block_size=7,
+            target_layer_ids=[0],
+            conv_kernel_size=1,
+            conv_group_size=hidden,
+            markov_rank=0,
+            selector_top_k=k,
+            selector_rank=rank,
+            layout="predecessor",
+            use_selector=True,
+            mask_token_id=vocab - 1,
+        )
+    )
+    config.save_pretrained(tmp_path / "draft")
+    # Zero attention/MLP updates preserve the query embeddings in the residual.
+    weights = {
+        n.removeprefix("model."): v
+        for n, v in target.state_dict().items()
+        if not n.startswith("model.layers.1.")
+    }
+    weights["lm_head.weight"] = torch.zeros(vocab, hidden)
+    weights.update(
+        {
+            "fc.weight": torch.eye(hidden),
+            "prev_norm.weight": torch.ones(hidden),
+            "emb_norm.weight": torch.ones(hidden),
+            "hidden_norm.weight": torch.ones(hidden),
+            "prev_proj.weight": torch.cat([torch.eye(hidden)] * 2, dim=1),
+            "selector.predecessor.weight": torch.ones(vocab, rank),
+            "selector.successor.weight": torch.zeros(vocab, rank),
+            "selector.projection.weight": torch.ones(rank, hidden),
+        }
+    )
+    weights["selector.successor.weight"][expected].fill_(1)
+    for branch in ("attention_conv", "mlp_conv"):
+        weights[f"layers.0.{branch}.base_kernel"] = torch.ones(2, 1, hidden)
+        weights[f"layers.0.{branch}.delta_weight"] = torch.zeros(2, hidden)
+    save_file(
+        {n: v.to(torch.bfloat16).contiguous() for n, v in weights.items()},
+        tmp_path / "draft" / "model.safetensors",
+    )
+    with vllm_runner(
+        str(tmp_path / "target"),
+        max_model_len=128,
+        max_num_seqs=2,
+        max_num_batched_tokens=128,
+        skip_tokenizer_init=True,
+        enforce_eager=True,
+        disable_log_stats=False,
+        speculative_config=dict(
+            method="dspark",
+            model=str(tmp_path / "draft"),
+            num_speculative_tokens=7,
+            draft_sample_method="probabilistic",
+            rejection_sample_method="block",
+        ),
+    ) as runner:
+        (result,) = runner.llm.generate(
+            [{"prompt_token_ids": [1, 2, 3]}],
+            SamplingParams(
+                temperature=0, max_tokens=20, ignore_eos=True, detokenize=False
+            ),
+        )
+        assert result.outputs[0].token_ids == [expected] * 20
+        counts = next(
+            m.values
+            for m in runner.llm.get_metrics()
+            if m.name == "vllm:spec_decode_num_accepted_tokens_per_pos"
+        )
+        assert counts[6] > 0

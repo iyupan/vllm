@@ -416,3 +416,35 @@ def test_mtp_draft_architecture_follows_target_model_impl(
     draft = speculative_config.draft_model_config
     assert draft.architecture == architecture
     assert draft.hf_config.n_predict == 1
+
+
+@pytest.mark.cpu_test
+@pytest.mark.parametrize(
+    ("layout", "drop_last_block"),
+    [("hidden", False), ("predecessor", True), ("original", True)],
+)
+def test_dmtp7_prefix_cache_only_drops_successor_conditioned_kv(
+    tmp_path, layout, drop_last_block
+):
+    config = AutoConfig.for_model("qwen3", architectures=["Qwen3ForCausalLM"])
+    config.save_pretrained(tmp_path / "target")
+    target = ModelConfig(str(tmp_path / "target"), skip_tokenizer_init=True)
+    config.update(
+        dict(
+            architectures=["Qwen3DMTP7Model"],
+            block_size=7,
+            layout=layout,
+            use_selector=True,
+            selector_top_k=16,
+            selector_rank=256,
+        )
+    )
+    config.save_pretrained(tmp_path / "draft")
+    spec = SpeculativeConfig(
+        method="dspark",
+        model=str(tmp_path / "draft"),
+        target_model_config=target,
+        target_parallel_config=ParallelConfig(),
+    )
+    assert spec.num_speculative_tokens == 7
+    assert spec.needs_eagle_block_drop() is drop_last_block

@@ -426,7 +426,7 @@ def test_candidate_generation_routes_scores_and_adaptive_inputs(monkeypatch, lil
         torch.testing.assert_close(scoring_inputs[3], torch.tensor([0, 3, 6]))
     torch.testing.assert_close(sampling_inputs[0], expected_ids)
     assert sampling_inputs[1] is scores
-    assert sampling_inputs[4] is spec.sample_idx_mapping
+    torch.testing.assert_close(sampling_inputs[4], spec.sample_idx_mapping)
     torch.testing.assert_close(adaptive_inputs[0], scores[:, :, 0].flatten(0, 1))
     torch.testing.assert_close(adaptive_inputs[1], spec.sample_idx_mapping)
     torch.testing.assert_close(adaptive_inputs[2], spec.sample_col)
@@ -442,21 +442,31 @@ def test_lilicorr_config_preserves_architecture():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 @pytest.mark.parametrize("probabilistic", [False, True])
-def test_candidate_walk_preserves_conditional_scores_and_padding(probabilistic):
+@pytest.mark.parametrize("first_step", [0, 1])
+def test_candidate_walk_preserves_conditional_scores_and_padding(
+    probabilistic, first_step
+):
     """Check the shared sampler's actual q, stale support, and graph padding."""
     device = torch.device("cuda")
     batch, steps, top_k, vocab = 3, 3, 4, 32
-    sampler = CandidateSampler(batch, steps, top_k, device)
+    sampler = CandidateSampler(batch, steps, top_k, device, first_step=first_step)
     candidates = (
         torch.arange(steps * top_k, device=device)
         .view(1, steps, top_k)
         .repeat(batch, 1, 1)
     )
     scores = torch.randn(batch, steps, top_k, top_k, device=device)
-    tokens = torch.full((batch, steps), -1, dtype=torch.long, device=device)
+    tokens = torch.full(
+        (batch, steps + first_step), -1, dtype=torch.long, device=device
+    )
     cache = (
         DraftLogitsCache(
-            batch, steps, vocab, dtype=torch.float32, fill=-float("inf"), device=device
+            batch,
+            steps + first_step,
+            vocab,
+            dtype=torch.float32,
+            fill=-float("inf"),
+            device=device,
         )
         if probabilistic
         else None
@@ -477,7 +487,7 @@ def test_candidate_walk_preserves_conditional_scores_and_padding(probabilistic):
             mappings,
             temperature,
             seeds,
-            tokens,
+            tokens[:, first_step:],
             cache,
             False,
         )
@@ -494,19 +504,27 @@ def test_candidate_walk_preserves_conditional_scores_and_padding(probabilistic):
         for step in range(steps):
             realized = scores[row, step, previous]
             torch.testing.assert_close(sampler.scores[row, step], realized)
-            index = (candidates[row, step] == tokens[row, step]).nonzero().item()
+            index = (
+                (candidates[row, step] == tokens[row, first_step + step])
+                .nonzero()
+                .item()
+            )
             if not probabilistic or temperature[state] == 0:
                 assert index == realized.argmax().item()
             if cache is not None:
                 torch.testing.assert_close(
-                    cache.values[state, step, candidates[row, step]], realized
+                    cache.values[state, first_step + step, candidates[row, step]],
+                    realized,
                 )
                 assert (
-                    cache.values[state, step, old_candidates[row, step]]
+                    cache.values[state, first_step + step, old_candidates[row, step]]
                     .isneginf()
                     .all()
                 )
             previous = index
+    assert (tokens[:, :first_step] == -1).all()
+    if cache is not None:
+        assert cache.values[:, :first_step].isneginf().all()
     assert (tokens[2] == -1).all()
     if cache is not None:
         assert cache.values[1].isneginf().all()
@@ -514,11 +532,12 @@ def test_candidate_walk_preserves_conditional_scores_and_padding(probabilistic):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 @pytest.mark.parametrize("use_fp64", [False, True])
-def test_candidate_walk_revisited_position_matches_step_seed(use_fp64):
+@pytest.mark.parametrize("first_step", [0, 1])
+def test_candidate_walk_revisited_position_matches_step_seed(use_fp64, first_step):
     """The candidate walk must use the same step key as ordinary draft sampling."""
     device = torch.device("cuda")
     batch, steps, top_k = 4096, 2, 2
-    sampler = CandidateSampler(batch, steps, top_k, device)
+    sampler = CandidateSampler(batch, steps, top_k, device, first_step=first_step)
     candidates = torch.arange(top_k, device=device).expand(batch, steps, top_k)
     logits = torch.tensor([0.7, 0.3], device=device).log()
     scores = logits.expand(batch, steps, top_k, top_k)
@@ -528,7 +547,7 @@ def test_candidate_walk_revisited_position_matches_step_seed(use_fp64):
     positions = torch.arange(21, 21 + steps, device=device).repeat(batch)
     tokens = torch.empty(batch, steps, dtype=torch.int64, device=device)
     cache = DraftLogitsCache(
-        batch, steps, top_k, dtype=torch.float32, fill=0.0, device=device
+        batch, steps + first_step, top_k, dtype=torch.float32, fill=0.0, device=device
     )
     first_round = None
     for start in (21, 22):
@@ -557,7 +576,7 @@ def test_candidate_walk_revisited_position_matches_step_seed(use_fp64):
                 apply_temperature=True,
                 is_drafting=True,
                 logits_cache=cache.values,
-                logits_cache_col=torch.tensor(step, device=device),
+                logits_cache_col=torch.tensor(step + first_step, device=device),
                 use_fp64=use_fp64,
             )
             torch.testing.assert_close(tokens[:, step], expected)

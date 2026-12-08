@@ -45,6 +45,8 @@ from vllm.v1.worker.gpu.sample.batch_shard import (
 from vllm.v1.worker.gpu.sample.greedy_argmax import greedy_argmax
 from vllm.v1.worker.gpu.sample.gumbel import gumbel_sample
 from vllm.v1.worker.gpu.spec_decode.dflash.speculator import DFlashSpeculator
+from vllm.v1.worker.gpu.spec_decode.dflash2.speculator import CandidateSampler
+from vllm.v1.worker.gpu.spec_decode.dspark.config import dmtp7_layout
 from vllm.v1.worker.gpu.spec_decode.dspark.utils import load_dspark_model
 
 logger = init_logger(__name__)
@@ -493,6 +495,19 @@ class DMTP7Speculator(DSparkSpeculator):
 
     def __init__(self, vllm_config: VllmConfig, device: torch.device):
         super().__init__(vllm_config, device)
+        config = self.draft_model_config.hf_config
+        self.layout = dmtp7_layout(config)
+        self.predecessor_slots = self.layout == "predecessor"
+        self.selector_sampler = (
+            CandidateSampler(
+                self.max_num_reqs,
+                self.num_speculative_steps,
+                config.selector_top_k,
+                device,
+            )
+            if getattr(config, "use_selector", False)
+            else None
+        )
         self.context_successors: torch.Tensor = torch.zeros(
             self.max_num_tokens, dtype=torch.int32, device=device
         )
@@ -502,6 +517,8 @@ class DMTP7Speculator(DSparkSpeculator):
 
     def _combine_context(self, aux: torch.Tensor, start: int) -> torch.Tensor:
         projected = self.model.combine_hidden_states(aux)
+        if self.layout == "hidden":
+            return projected
         return self.model.model.fuse_context(
             projected, self.context_successors[start : start + aux.shape[0]]
         )
@@ -516,4 +533,83 @@ class DMTP7Speculator(DSparkSpeculator):
         ends = query_start_loc[1 : num_reqs + 1] - num_rejected[:num_reqs]
         # During graph replay padded requests can have an empty context.
         indices = (ends - 1).clamp(0, self.hidden_states.shape[0] - 1).long()
-        self.model.model.anchors[:num_reqs].copy_(self.hidden_states[indices])
+        anchors = self.hidden_states[indices]
+        if self.layout == "hidden":
+            anchors = self.model.model.fuse_context(
+                anchors, self.context_successors[indices]
+            )
+        self.model.model.anchors[:num_reqs].copy_(anchors)
+
+    def _run_model(
+        self,
+        num_tokens: int,
+        attn_metadata: dict[str, Any] | None,
+        slot_mappings: dict[str, torch.Tensor] | None,
+        num_tokens_across_dp: torch.Tensor | None,
+        cudagraph_runtime_mode: CUDAGraphMode = CUDAGraphMode.NONE,
+    ) -> torch.Tensor:
+        hidden = super()._run_model(
+            num_tokens,
+            attn_metadata,
+            slot_mappings,
+            num_tokens_across_dp,
+            cudagraph_runtime_mode,
+        )
+        if self.predecessor_slots and slot_mappings is not None:
+            # Slot zero used the last committed KV address for this query.
+            # Restore its context projection before another proposal or prefix hit.
+            first = slice(0, num_tokens, self.num_query_per_req)
+            positions = self.input_buffers.positions[first].contiguous()
+            mappings = [
+                slot_mappings[name][first].contiguous()
+                for name in self.model.get_draft_kv_cache_layer_names()
+            ]
+            self.model.precompute_and_store_context_kv(
+                self.model.model.anchors[: positions.shape[0]], positions, mappings
+            )
+        return hidden
+
+    def _try_enable_sharded_sequential_sampling(self) -> None:
+        if self.selector_sampler is None:
+            super()._try_enable_sharded_sequential_sampling()
+
+    def draft_logits_spec(self, vllm_config: VllmConfig) -> tuple[torch.dtype, float]:
+        if getattr(self.draft_model_config.hf_config, "use_selector", False):
+            return torch.float32, -float("inf")
+        return super().draft_logits_spec(vllm_config)
+
+    def _sample_sequential(self, num_reqs: int, head_hidden: torch.Tensor) -> None:
+        sampler = self.selector_sampler
+        if sampler is None:
+            return super()._sample_sequential(num_reqs, head_hidden)
+        n = num_reqs * self.num_speculative_steps
+        hidden = head_hidden[self.sample_indices[:n]]
+        # The trained selector can give most of its mass to a token tied at
+        # the cutoff. Shard-local top-k breaks these ties differently.
+        logits = self.model.compute_draft_logits(hidden)
+        unary, ids = logits.topk(sampler.top_k, dim=-1)
+        ids = ids.view(num_reqs, self.num_speculative_steps, sampler.top_k)
+        scores = self.model.model.candidate_selector(
+            ids,
+            unary.view_as(ids),
+            hidden.view(num_reqs, self.num_speculative_steps, -1),
+            self.input_buffers.input_ids[self._anchor_idx[:num_reqs]],
+        )
+        sampler.sample(
+            ids,
+            scores,
+            num_reqs,
+            self.sample_pos[:n],
+            self.sample_idx_mapping[:n],
+            self.temperature,
+            self.seeds,
+            self.draft_tokens,
+            self.draft_logits,
+            self.use_fp64_gumbel,
+        )
+        if self.enable_adaptive_verification:
+            self._maybe_predict_acceptance(
+                sampler.scores[:num_reqs].flatten(0, 1),
+                self.sample_idx_mapping[:n],
+                self.sample_col[:n],
+            )

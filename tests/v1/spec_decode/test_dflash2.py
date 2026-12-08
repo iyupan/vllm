@@ -19,6 +19,26 @@ from vllm.v1.worker.gpu.spec_decode.dflash.speculator import DFlashSpeculator
 from vllm.v1.worker.gpu.spec_decode.dflash2.speculator import DFlash2Speculator
 
 
+@pytest.mark.parametrize("activation", [None, "silu"])
+def test_residual_dmtp_conditioner_matches_checkpoint_recipe(activation):
+    from transformers import Qwen3Config
+
+    from vllm.model_executor.models.qwen_dmtp_residual import MTPPrefixConditioner
+
+    config = Qwen3Config(hidden_size=4, mtp_prefix_rank=2)
+    if activation is not None:
+        config.mtp_prefix_activation = activation
+    conditioner = MTPPrefixConditioner(config).to(torch.bfloat16)
+    hidden = torch.tensor([[1, -9, 3, -2], [-4, 0, 1, 5]], dtype=torch.bfloat16)
+    expected = torch.nn.functional.rms_norm(
+        hidden.float(), (4,), eps=config.rms_norm_eps
+    ).to(hidden.dtype)
+    expected = expected @ conditioner.down.weight.T
+    if activation == "silu":
+        expected = torch.nn.functional.silu(expected)
+    torch.testing.assert_close(conditioner(hidden), expected @ conditioner.up.weight.T)
+
+
 @pytest.mark.parametrize("block_size", [5, 8])
 def test_grouped_conv_matches_reference(block_size: int):
     torch.manual_seed(0)

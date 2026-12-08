@@ -799,11 +799,16 @@ class SpeculativeConfig:
             # Qwen3 DSpark drafts reuse the DeepSeek-V4 DSpark architecture name.
             hf_config.update({"architectures": ["Qwen3DSparkModel"]})
             return hf_config
-        if initial_architecture == "Qwen3DFlash2Model":
-            # DeepSpec stores its DFlash2 settings at the top level.
+        if initial_architecture in ("Qwen3DFlash2Model", "QwenDMTPResidualModel"):
+            residual = initial_architecture == "QwenDMTPResidualModel"
+            if residual:
+                hf_config.n_predict = hf_config.block_size - 1
+            # DeepSpec stores its parallel draft settings at the top level.
             hf_config.update(
                 {
-                    "architectures": ["DFlash2DraftModel"],
+                    "architectures": [
+                        "DFlashDMTPResidualModel" if residual else "DFlash2DraftModel"
+                    ],
                     "dflash_config": {
                         key: getattr(hf_config, key)
                         for key in (
@@ -1794,13 +1799,23 @@ class SpeculativeConfig:
         """Whether draft KV at a position depends on the next token.
 
         EAGLE-style drafters build a position's draft KV from its hidden state
-        and the next token. DMTP7 also includes the successor embedding in
-        the context KV. Other parallel DFlash/DSpark drafters do not.
+        and the next token. DMTP7's original and predecessor layouts also
+        fuse the successor into context KV. Its hidden layout only uses
+        the successor in the query block.
         """
         if self.use_dspark():
             draft = self.draft_model_config
-            return draft is not None and "Qwen3DMTP7Model" in draft.architectures
-        return self.use_eagle() and not self.use_dflash()
+            return (
+                draft is not None
+                and "Qwen3DMTP7Model" in draft.architectures
+                and getattr(draft.hf_config, "layout", None) != "hidden"
+            )
+        if self.use_dflash():
+            draft = self.draft_model_config
+            return (
+                draft is not None and "DFlashDMTPResidualModel" in draft.architectures
+            )
+        return self.use_eagle()
 
     def use_eagle_block_drop(self) -> bool:
         """Whether the volatile trailing prefix-cache block should be dropped."""
