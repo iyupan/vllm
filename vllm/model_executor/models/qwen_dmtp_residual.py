@@ -6,6 +6,7 @@ import torch
 from torch import nn
 
 from vllm.config import VllmConfig
+from vllm.model_executor.layers.layernorm import RMSNorm
 from vllm.v1.worker.gpu.spec_decode.dflash2.config import DMTPResidualSpeculatorConfig
 
 from .qwen3_dflash2 import DFlash2Qwen3ForCausalLM, DFlash2Qwen3Model
@@ -34,6 +35,11 @@ class DMTPResidualModel(DFlash2Qwen3Model):
             vllm_config=vllm_config, start_layer_id=start_layer_id, prefix=prefix
         )
         self.mtp_prefix_conditioner = MTPPrefixConditioner(self.config)
+        self.slot_input_norm = (
+            RMSNorm(self.config.hidden_size, eps=self.config.rms_norm_eps)
+            if getattr(self.config, "slot_input_norm", False)
+            else nn.Identity()
+        )
 
 
 class QwenDMTPResidualForCausalLM(DFlash2Qwen3ForCausalLM):
@@ -62,4 +68,5 @@ class QwenDMTPResidualForCausalLM(DFlash2Qwen3ForCausalLM):
         t1.add_(
             self.model.mtp_prefix_conditioner(self.mtp_prefix_hidden[: t1.shape[0]])
         )
+        inputs_embeds = self.model.slot_input_norm(inputs_embeds)
         return self.model(input_ids, positions, inputs_embeds)
