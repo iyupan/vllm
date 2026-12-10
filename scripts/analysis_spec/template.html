@@ -1,0 +1,1674 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Qwen3.8-27B 投机解码消融实验深度分析报告</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --bg-card: #121a30;
+    --bg-card-2: #16203a;
+    --border: #243252;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --accent: #38bdf8;
+    --accent-2: #818cf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --pink: #f472b6;
+    --cyan: #22d3ee;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    background: radial-gradient(circle at 15% 0%, #172546 0%, var(--bg) 52%);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  .container {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 28px 24px 64px;
+  }
+  header {
+    background: linear-gradient(135deg, rgba(56,189,248,0.12), rgba(129,140,248,0.10));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 26px 30px;
+    margin-bottom: 24px;
+  }
+  header h1 {
+    margin: 0 0 8px;
+    font-size: 28px;
+    letter-spacing: -0.3px;
+    background: linear-gradient(90deg, #fff, #93c5fd, #67e8f9);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .subtitle {
+    color: var(--muted);
+    font-size: 14px;
+    margin: 0 0 14px;
+  }
+  .meta-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .pill {
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+  .pill strong { color: var(--accent); }
+
+  /* Nav bar */
+  .toc {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 24px;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: rgba(11, 16, 32, 0.88);
+    backdrop-filter: blur(10px);
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(36, 50, 82, 0.7);
+  }
+  .toc a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 13px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    transition: all .15s;
+  }
+  .toc a:hover {
+    color: #fff;
+    background: var(--bg-card);
+    border-color: var(--border);
+  }
+
+  /* KPI Grid */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 14px;
+    margin-bottom: 24px;
+  }
+  .kpi {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px;
+    position: relative;
+    overflow: hidden;
+  }
+  .kpi::after {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0; height: 3px;
+    background: var(--kpi-color, var(--accent));
+  }
+  .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
+  .kpi-val { font-size: 28px; font-weight: 700; margin: 4px 0; color: #fff; }
+  .kpi-sub { font-size: 12px; color: #cbd5e1; }
+
+  /* Section & Cards */
+  section {
+    margin-bottom: 28px;
+    scroll-margin-top: 64px;
+  }
+  .section-title {
+    font-size: 20px;
+    font-weight: 700;
+    margin: 0 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(56, 189, 248, 0.16);
+    color: var(--accent);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+  }
+  .badge.green { background: rgba(52, 211, 153, 0.14); color: var(--green); border-color: rgba(52, 211, 153, 0.35); }
+  .badge.amber { background: rgba(251, 191, 36, 0.14); color: var(--amber); border-color: rgba(251, 191, 36, 0.35); }
+  .badge.red { background: rgba(248, 113, 113, 0.14); color: var(--red); border-color: rgba(248, 113, 113, 0.35); }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin-bottom: 16px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(520px, 1fr));
+    gap: 16px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 16px;
+  }
+
+  /* Findings */
+  .finding-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 14px;
+  }
+  .finding {
+    background: var(--bg-card-2);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--f-color, var(--accent));
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .finding h3 {
+    margin: 0 0 6px;
+    font-size: 15px;
+    color: #fff;
+  }
+  .finding p {
+    margin: 0;
+    font-size: 13.5px;
+    color: #cbd5e1;
+  }
+
+  /* Controls */
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+  .btn-group {
+    display: inline-flex;
+    background: #0d1426;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 3px;
+    flex-wrap: wrap;
+  }
+  .btn {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    padding: 5px 11px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .btn:hover { color: #fff; }
+  .btn.active {
+    background: var(--accent);
+    color: #06101f;
+    font-weight: 600;
+  }
+  select, input[type="text"] {
+    background: #0d1426;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+
+  /* Chart container */
+  .chart-wrap {
+    position: relative;
+    width: 100%;
+    overflow-x: auto;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    margin-top: 10px;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 6px;
+    transition: opacity .15s, background .15s;
+  }
+  .legend-item:hover { background: rgba(255,255,255,0.06); }
+  .legend-item.dim { opacity: 0.3; }
+  .swatch {
+    width: 14px; height: 3px; border-radius: 2px; display: inline-block;
+  }
+  .swatch-dot {
+    width: 9px; height: 9px; border-radius: 50%; display: inline-block;
+  }
+
+  /* Tooltip */
+  #tooltip {
+    position: fixed;
+    pointer-events: none;
+    z-index: 999;
+    background: rgba(9, 14, 28, 0.96);
+    border: 1px solid #3b5280;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 12.5px;
+    color: #e2e8f0;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+    display: none;
+    max-width: 340px;
+  }
+  #tooltip .tt-title { font-weight: 700; color: #fff; margin-bottom: 4px; }
+  #tooltip .tt-row { display: flex; justify-content: space-between; gap: 16px; }
+  #tooltip .tt-k { color: var(--muted); }
+  #tooltip .tt-v { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    max-height: 620px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  th, td {
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(36, 50, 82, 0.65);
+    text-align: right;
+    white-space: nowrap;
+  }
+  th {
+    background: #0f172a;
+    color: #cbd5e1;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    cursor: pointer;
+    user-select: none;
+  }
+  th:hover { color: var(--accent); }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+  tr:hover td { background: rgba(56, 189, 248, 0.06); }
+  .num-hi { color: var(--green); font-weight: 700; }
+  .num-lo { color: var(--red); }
+  .tag {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    background: rgba(148,163,184,0.16);
+    color: #cbd5e1;
+  }
+  .tag.res { background: rgba(52,211,153,0.18); color: #6ee7b7; }
+  .tag.base { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+  .tag.dmtp7 { background: rgba(167,139,250,0.18); color: #c4b5fd; }
+  .tag.dflash2 { background: rgba(251,191,36,0.18); color: #fde68a; }
+  .tag.other { background: rgba(244,114,182,0.18); color: #f9a8d4; }
+
+  .callout {
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 13.5px;
+    margin-top: 12px;
+  }
+  .callout.warn {
+    background: rgba(251, 191, 36, 0.08);
+    border-color: rgba(251, 191, 36, 0.32);
+  }
+  .callout.danger {
+    background: rgba(248, 113, 113, 0.08);
+    border-color: rgba(248, 113, 113, 0.32);
+  }
+  .callout.good {
+    background: rgba(52, 211, 153, 0.08);
+    border-color: rgba(52, 211, 153, 0.32);
+  }
+
+  .roadmap {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 14px;
+  }
+  .road-item {
+    background: var(--bg-card-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 15px 17px;
+  }
+  .road-item h4 { margin: 6px 0 6px; font-size: 15px; color: #fff; }
+  .road-item p { margin: 0; font-size: 13px; color: #cbd5e1; }
+
+  .compact-table td, .compact-table th { padding: 7px 10px; }
+  .note-small { font-size: 12px; color: var(--muted); margin-top: 6px; }
+</style>
+</head>
+<body>
+<div id="tooltip"></div>
+<div class="container">
+  <header>
+    <h1>Qwen3.8-27B 投机解码消融实验深度分析报告</h1>
+    <p class="subtitle">
+      基于 <code>scripts/output/spec_decode_top_p0.8_top_k100_两轮对比.xlsx</code> 与 DeepSpec 实际训练配置，全面剖析 62 组 Qwen3.8-27B 配置（15 条消融训练线 + 4 组公开/原生基线）及 12 组跨模型参照结果。
+    </p>
+    <div class="meta-pills">
+      <span class="pill">评测协议：<strong>Thinking 模式</strong> · T=1.0, top_p=0.8, top_k=100, probabilistic/block</span>
+      <span class="pill">四数据集：<strong>AIME25 (30)</strong> · <strong>GPQA Diamond (198)</strong> · <strong>GSM8K (1319)</strong> · <strong>MT-Bench (80)</strong></span>
+      <span class="pill">权重占比：GPQA 占总投机轮数 <strong>66.1%</strong> · 思考阶段占 <strong>93.5%</strong></span>
+      <span class="pill">训练数据：<code>PERFECTBLEND_4K</code>（146.6 万条，1 epoch ≈ 2,862 steps，max=4,096，中位数 602 tok）</span>
+    </div>
+  </header>
+
+  <nav class="toc">
+    <a href="#sec-exec">核心结论</a>
+    <a href="#sec-scaling">训练步数演化曲线</a>
+    <a href="#sec-residual">突破：Residual DMTP</a>
+    <a href="#sec-length">根因：4K长度与遗忘</a>
+    <a href="#sec-ablations">损失/架构/布局消融</a>
+    <a href="#sec-pos">分位置接受率与保留率</a>
+    <a href="#sec-tps">吞吐帕累托与精度/对齐</a>
+    <a href="#sec-cross">跨模型横向坐标</a>
+    <a href="#sec-roadmap">后续实验建议</a>
+    <a href="#sec-table">全量数据检索表</a>
+  </nav>
+
+  <!-- KPI Summary -->
+  <div class="kpi-grid">
+    <div class="kpi" style="--kpi-color: var(--green);">
+      <div class="kpi-label">DeepSpec 自训最佳（7步）</div>
+      <div class="kpi-val">3.3876</div>
+      <div class="kpi-sub"><b>DMTP · 1norm (step 4800)</b> · 仅 1.7 epoch 即超 Red Hat DSpark (3.3686) 与全部 14K 步从零模型</div>
+    </div>
+    <div class="kpi" style="--kpi-color: var(--accent);">
+      <div class="kpi-label">公开/原生天花板（7步）</div>
+      <div class="kpi-val">3.5587 / 3.5220</div>
+      <div class="kpi-sub"><b>Inco DFlash2</b> (SWA w=2048, 4,826 tok/s) / <b>原生 MTP 7步</b> (4,416 tok/s)</div>
+    </div>
+    <div class="kpi" style="--kpi-color: var(--amber);">
+      <div class="kpi-label">从零 5 层最佳（14K 步）</div>
+      <div class="kpi-val">3.2854</div>
+      <div class="kpi-sub"><b>DMTP7 sandwich_1norm (s14000)</b> · 超越 DFlash2 (3.2255) 与 DSpark (3.1597)</div>
+    </div>
+    <div class="kpi" style="--kpi-color: var(--red);">
+      <div class="kpi-label">短序列 vs 长推理鸿沟</div>
+      <div class="kpi-val">+0.14 vs -0.34</div>
+      <div class="kpi-sub">GSM8K(397 tok) 已反超 Inco (4.71 vs 4.57)；GPQA(11.3K tok) 仍落后 (2.99 vs 3.33)</div>
+    </div>
+    <div class="kpi" style="--kpi-color: var(--pink);">
+      <div class="kpi-label">62 组精度一致性</div>
+      <div class="kpi-val">零系统性掉点</div>
+      <div class="kpi-sub">AIME 28.6±0.9 · GPQA 178.3±2.4 · GSM8K 1249.4±5.1 · MT-Bench 8.53±0.08</div>
+    </div>
+  </div>
+
+  <!-- 1. Executive Findings -->
+  <section id="sec-exec">
+    <h2 class="section-title">一、核心结论总览 <span class="badge green">5 条关键发现</span></h2>
+    <div class="finding-list">
+      <div class="finding" style="--f-color: var(--green);">
+        <h3>1. Residual DMTP（冻结原生 MTP + 残差并行块）是决定性突破</h3>
+        <p>用冻结的原生 MTP 预测第 1 位（<code>T1</code>），5 层并行残差块以 <code>(Anchor, T1)</code> 双锚点条件预测 <code>T2..T7</code>。<strong>仅 2,800 步（~1 epoch）即达 3.3071</strong>，直接击败所有训练 12,000–14,000 步的从零 5 层模型（最高 3.2854），收敛快 <strong>5 倍</strong>；<strong>4,800 步即达 3.3876</strong>（<code>1norm</code>），以 7 步超越公开 8 步 Red Hat DSpark（3.3686），吞吐达 <strong>4,364–4,405 tok/s</strong>。其核心机制是将 <code>p1</code> 锁死在 <strong>0.759</strong>（追平 Inco 0.761），并通过级联乘法大幅抬升 <code>p2..p7</code>。</p>
+      </div>
+      <div class="finding" style="--f-color: var(--red);">
+        <h3>2. 与 Inco DFlash2 的差距根源：4K 训练截断 + Full Attention 长外推短板</h3>
+        <p>所有 DeepSpec 消融均使用 <code>4k/train.jsonl</code>（max=4,096，中位数仅 602 tok，滤除了 40.6 万条长 thinking 样本）且为 <strong>Full Attention</strong>。在 <strong>GSM8K（均长 397 tok）</strong> 上，DeepSpec 多个模型已达 <strong>4.65–4.71</strong>，全面反超 Inco（4.57）与原生 MTP 7 步（4.24）！差距全部集中在 <strong>GPQA（均长 11.3K，占总轮数 66.1%）</strong> 与 <strong>AIME25（均长 14.9K）</strong>。<code>DeepSpec MTP7</code> 微调原生 MTP 给出因果铁证：步数 800→5800，GSM8K 暴涨 <strong>+0.42</strong>，而 GPQA/AIME 暴跌 <strong>-0.43/-0.40</strong>！</p>
+      </div>
+      <div class="finding" style="--f-color: var(--amber);">
+        <h3>3. DFlash2 损失消融：Selector TV 必开，1:1 比例最优，dpace 拉高深层</h3>
+        <p>① 给 Selector 增加 TV 损失（<code>sum1 → sum1_sTV</code>）在 1,600 步直接带来 <strong>+0.2057</strong> 巨幅跃升（2.577→2.782）。② Draft:Selector 权重比 <strong>1:1</strong> 在 4,800–12,000 步全程领先 9:1（高 +0.045）和 1:9；9:1 后期受限于 Selector，1:9 前期受限于 Top-16 召回。③ <code>dpace</code> 动态位置权重小幅降低 <code>p1</code>（-0.01），但将深层条件保留率 <code>c4..c7</code> 拉高 +1.3~1.6pp（<code>p7: 0.094→0.101</code>），在 7,600/10,400 步反超 <code>fixed_exp</code> 并创 DFlash2 最高吞吐 <strong>4,440 tok/s</strong>。</p>
+      </div>
+      <div class="finding" style="--f-color: var(--accent-2);">
+        <h3>4. 架构与布局：DMTP7 SlotConv 全面强于 DFlash2；1norm 与 hidden 各有优势</h3>
+        <p>① 同等 Selector + 1:1 sTV 损失下，<strong>DMTP7（SlotConv k=3, g=64 + target 层 [1,16,31,46,61]）</strong> 全步段领先 DFlash2 <strong>+0.03~+0.05</strong>（12k 步 3.264 vs 3.225），显著领先 DSpark（+0.126）。② 布局对比：<code>hidden</code> 在 2,800–10,400 步全程领先 <code>original</code>、<code>p1</code> 更高且支持前缀 KV 缓存复用；12,000 步时 <code>original</code> 凭深层保留率略超 +0.008；<code>predecessor</code> 全程垫底。③ Residual DMTP 开启 <code>slot_input_norm=True (1norm)</code> 在 4,800 步净增 <strong>+0.0360</strong>，吞吐大涨 +12.7%。</p>
+      </div>
+      <div class="finding" style="--f-color: var(--pink);">
+        <h3>5. 质量无损、吞吐规律与 Top-16 边界对齐预警</h3>
+        <p>① 62 组 Qwen3.8 配置的客观题与 MT-Bench 分数仅呈正常随机波动，验证了 block rejection sampling 的分布无偏性。② 吞吐方面，原生 MTP 3 步凭借极低草稿开销（0.45ms/轮 on GPQA）以 <strong>4,983 tok/s</strong> 居首，Inco DFlash2（SWA w=2048）以 <strong>4,826 tok/s</strong> 紧随其后；DeepSpec 的 <code>DMTP 1norm hidden s4800</code>（4,405）与 <code>DFlash2 dpace s10400</code>（4,440）已逼近原生 MTP 7 步（4,416）。③ 需注意 DFlash2/DMTP7 后期检查点在 Top-16 截断边界偶发全词表 TV 尖峰（0.42–1.00），而 Residual DMTP 1norm 对齐极稳（TV ≤ 0.034）。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Training Scaling Curves -->
+  <section id="sec-scaling">
+    <h2 class="section-title">二、训练步数演化曲线（全消融对比） <span class="badge">可交互切换数据集/指标</span></h2>
+    <div class="card">
+      <div class="controls">
+        <span style="font-size:13px;color:var(--muted);">纵轴指标：</span>
+        <div class="btn-group" id="scaling-metric-btns">
+          <button class="btn active" data-metric="weighted">四集加权</button>
+          <button class="btn" data-metric="mean">四集均值</button>
+          <button class="btn" data-metric="GPQA">GPQA Diamond (66%)</button>
+          <button class="btn" data-metric="AIME25">AIME25</button>
+          <button class="btn" data-metric="GSM8K">GSM8K (短序列)</button>
+          <button class="btn" data-metric="MTBench">MT-Bench</button>
+          <button class="btn" data-metric="think">思考阶段</button>
+          <button class="btn" data-metric="answer">回答阶段</button>
+        </div>
+        <span style="font-size:13px;color:var(--muted);margin-left:auto;">点击下方图例可隐藏/高亮单条曲线</span>
+      </div>
+      <div class="chart-wrap" id="chart-scaling"></div>
+      <div class="legend" id="legend-scaling"></div>
+      <div class="callout good">
+        <b>看图技巧：</b>请尝试将上方指标切换为 <b>「GSM8K (短序列)」</b> 再切回 <b>「GPQA Diamond」</b>——你会直观看到惊人反转：在 GSM8K 上，几乎所有 DeepSpec 曲线（包括微调的 <code>DeepSpec MTP7</code>）都在 3,600–12,000 步全面冲破 Inco DFlash2 与原生 MTP 7 步天花板；而切到 GPQA Diamond 后，<code>DeepSpec MTP7</code> 直线下坠，所有从零训练曲线在 2.93–3.00 提前封顶，唯有冻结原生 MTP 的 <b>Residual DMTP</b> 独自高开高走（s4800 已达 3.136）！
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Residual DMTP Breakthrough -->
+  <section id="sec-residual">
+    <h2 class="section-title">三、最大突破：Residual DMTP 为什么仅 4,800 步就实现越级领跑？ <span class="badge green">机制拆解</span></h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:16px;">接受长度分量拆解：<code>L = 1 + p1 + Σ(p2..p7)</code></h3>
+        <p class="note-small" style="margin-top:0;">对比各族最佳检查点与公开/原生基线：直观区分「第 1 位锚定能力（p1）」与「后 6 位延续能力（Σp2..7）」。</p>
+        <div class="chart-wrap" id="chart-decomp"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:16px;">Residual DMTP 内部消融（step 2800 → 4800）与同阶对比</h3>
+        <table class="compact-table">
+          <thead>
+            <tr>
+              <th>配置</th><th>Step</th><th>四集加权</th><th>GPQA</th><th>GSM8K</th><th>p1</th><th>c2 (p2/p1)</th><th>p7</th><th>TPS</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-residual"></tbody>
+        </table>
+        <div class="callout" style="margin-top:12px;">
+          <b>核心洞见：</b>
+          <ul style="margin:6px 0 0 18px;padding:0;font-size:13px;">
+            <li><b>1norm (slot_input_norm=True, init=0.002) 效果显著：</b>4,800 步下 <code>1norm run1</code> 相比无 norm 的 <code>run1</code> 提升 <b>+0.0360</b>（3.3516→3.3876），且吞吐提高 <b>+492 tok/s (+12.7%)</b>。</li>
+            <li><b>original vs hidden 布局：</b>2,800 步时 <code>1norm hidden</code> 领先（3.3071 vs 3.2825）；4,800 步时 <code>1norm</code>（带 <code>MTPPrefixConditioner</code>）反超加权分（3.3876 vs 3.3657），但 <code>1norm hidden</code> 四集等权均值（3.6651）和总吞吐（4,405 tok/s）略高，且支持前缀 KV 缓存复用。</li>
+            <li><b>远未饱和的上升斜率：</b>从 2,800→4,800 步，<code>1norm</code> 仅用 2,000 步就涨了 <b>+0.1051</b>（其中 GPQA +0.0886，c2 +1.8pp）；同期 DFlash2/DMTP7 从 4,800→12,000 步还能再涨 +0.16~+0.19。磁盘上 <code>run1</code> 已有 s10000、<code>1norm</code> 已有 s6000、<code>1norm_hidden</code> 已有 s5600，继续评测/推训极有希望冲击 <b>3.50+</b>！</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 4K Data / Length Extrapolation Root Cause -->
+  <section id="sec-length">
+    <h2 class="section-title">四、核心根因诊断：为什么短序列全面反超，长推理却卡在 ~3.0？ <span class="badge red">因果实证</span></h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:16px;">序列长度 vs 相对 Inco DFlash2 接受长度差值（Δ）</h3>
+        <p class="note-small" style="margin-top:0;">纵轴为「模型接受长度 − Inco DFlash2 接受长度」，横轴按四数据集平均每题输出 token 数递增排列（训练上限为 4,096 tok）。</p>
+        <div class="chart-wrap" id="chart-length-gap"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:16px;">铁证：<code>DeepSpec MTP7</code> 微调原生 MTP 的正反分裂</h3>
+        <p class="note-small" style="margin-top:0;">以原生 MTP 7 步（step=0）为基准，在 4K PerfectBlend 上以 lr=2e-4 微调：短序列 GSM8K 单调暴涨，长 CoT 的 GPQA/AIME 灾难性遗忘。</p>
+        <div class="chart-wrap" id="chart-mtp7-forget"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 10px;font-size:15.5px;">思考阶段（93.5% 轮数）vs 回答阶段（6.5% 轮数）分数据集明细</h3>
+      <div class="table-wrap" style="max-height:360px;">
+        <table class="compact-table">
+          <thead>
+            <tr>
+              <th>配置</th><th>Step</th>
+              <th>AIME 思考 / 回答</th><th>GPQA 思考 / 回答</th><th>GSM8K 思考 / 回答</th><th>MT-Bench 思考 / 回答</th>
+              <th>全集思考</th><th>全集回答</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-phase"></tbody>
+        </table>
+      </div>
+      <div class="callout danger">
+        <b>关键机制总结：</b>
+        1) <code>4k/train.jsonl</code> 将总长度卡死在 4,096 token，直接丢弃了 40.6 万条长 thinking 轨迹（剩余 thinking 样本均值仅 889 tok），而 GPQA Diamond 均长 <b>11,347 tok</b>、AIME25 均长 <b>14,886 tok</b>，且 GPQA 一家就占四集加权分母的 <b>66.1%</b>！
+        2) 对比架构细节：公开 <b>Inco DFlash2</b> 的 5 层草稿全部采用 <code>sliding_attention (window=2048)</code>，天然具备任意长度外推不变性；而所有 DeepSpec 5 层草稿均配置为 <code>full_attention</code>，在 4K 长度上训练后直接外推到 12K–32K 思考链时，注意力分布与 RoPE 位置必然发生偏移。
+        3) 在格式规律、长度在 4K 以内的 <b>GSM8K 思考/回答</b> 与 <b>AIME25 回答段（均长 1,262 tok）</b>，DeepSpec 早已全面超越 Inco（AIME 回答 5.84–5.99 vs Inco 5.37；GSM8K 回答 6.32–6.42 vs Inco 6.02）——证明<b>模型架构与损失函数本身没有问题，瓶颈就是训练长度分布与长上下文注意力外推！</b>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. Structured Ablations: Loss / Ratio / dpace / Architecture / Layout -->
+  <section id="sec-ablations">
+    <h2 class="section-title">五、三大消融轴定量对比（损失比例 · 架构演进 · 布局设计） <span class="badge amber">同一步数严控变量</span></h2>
+    <div class="grid-3">
+      <!-- Axis 1: DFlash2 Loss & Ratio -->
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:15.5px;">A. DFlash2 损失、权重比与位置加权</h3>
+        <p class="note-small" style="margin-top:0;">固定 5L DFlash2，对比 sTV 开关、Draft:Sel 比例（1:9 / 1:1 / 9:1）与 dpace。</p>
+        <div class="chart-wrap" id="chart-ab-dflash2"></div>
+        <ul style="font-size:12.5px;color:#cbd5e1;margin:8px 0 0 16px;padding:0;">
+          <li><b>Selector TV 决定生死：</b>s1600 时 <code>sum1_sTV (2.782)</code> 较纯 CE <code>sum1 (2.577)</code> <b>+0.206</b>，较 <code>run3 (2.619)</code> <b>+0.163</b>。</li>
+          <li><b>1:1 是全步段甜点：</b>s12000 时 1:1 (<b>3.2255</b>) > 9:1 (3.1800, -0.0455)；s7600 时 1:1 (3.1439) > 9:1 (3.1201) ≈ 1:9 (3.1197)。</li>
+          <li><b>dpace 后程反超：</b>s7600 (<b>3.1612</b> vs 3.1439) 与 s10400 (<b>3.2028</b> vs 3.1971) 均反超 <code>fixed_exp</code>，且 GPQA 优势明显（2.937 vs 2.919）。</li>
+          <li><b>12k→14k 已饱和：</b><code>sum1_sTV</code> 从 s12000 (3.2255) 到 s14000 (3.2237) 停滞。</li>
+        </ul>
+      </div>
+
+      <!-- Axis 2: Architecture -->
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:15.5px;">B. 从零 5 层架构横评（同步数）</h3>
+        <p class="note-small" style="margin-top:0;">DSpark vs DFlash2(sTV 1:1) vs DMTP7(selector) vs DMTP7(Markov+sandwich+1norm)。</p>
+        <div class="chart-wrap" id="chart-ab-arch"></div>
+        <ul style="font-size:12.5px;color:#cbd5e1;margin:8px 0 0 16px;padding:0;">
+          <li><b>DMTP7 全面胜出：</b>同为 Selector + 1:1 sTV，DMTP7 在 s4800/7600/10400/12000 分别领先 DFlash2 <b>+0.013 / +0.047 / +0.037 / +0.039</b>（SlotConv k=3,g=64 + target 层 [1,16,31,46,61]）。</li>
+          <li><b>DSpark 明显掉队：</b>s14000 仅 3.1597，落后 DMTP7 (3.2854) <b>-0.1257</b>，深层衰减严重（c7 仅 0.708 vs DMTP7 0.759）。</li>
+          <li><b>Selector vs Markov+sandwich_1norm：</b>s12000 时 <code>DMTP7 original selector (3.264)</code> 已超 <code>DMTP7 sandwich_1norm s12200 (3.242)</code>；若给 DMTP7 selector 加上 <code>sandwich/1norm</code> 有望进一步拔高。</li>
+        </ul>
+      </div>
+
+      <!-- Axis 3: Layout -->
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:15.5px;">C. DMTP7 Selector 布局消融</h3>
+        <p class="note-small" style="margin-top:0;">固定 Qwen3DMTP7 + Selector + 1:1 sTV，对比 original / hidden / predecessor 三种布局。</p>
+        <div class="chart-wrap" id="chart-ab-layout"></div>
+        <ul style="font-size:12.5px;color:#cbd5e1;margin:8px 0 0 16px;padding:0;">
+          <li><b>hidden 前中期完胜：</b>s2800 (+0.036)、s6800 (+0.040)、s7600 (+0.032)、s10400 (+0.017) 全程领先 <code>original</code>，<code>p1</code> 始终高 0.4–1.0pp，且上下文只缓存投影 hidden、<b>天然兼容前缀 KV 复用</b>。</li>
+          <li><b>original 末期微弱反超：</b>s12000 时 <code>original (3.2642)</code> 略超 <code>hidden (3.2560)</code> +0.0082，原因在于 <code>original</code> 的深层条件保留率更高（c7: 0.764 vs 0.756）。</li>
+          <li><b>predecessor 明确淘汰：</b>s2800/4800/6800 持续落后 <code>hidden</code> 0.037–0.057，且推理需屏蔽再恢复最后一位 KV。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. Per-position Acceptance & Conditional Retention -->
+  <section id="sec-pos">
+    <h2 class="section-title">六、分位置无条件接受率（p1–p7）与条件保留率（pₖ / pₖ₋₁） <span class="badge">剖析级联衰减</span></h2>
+    <div class="card">
+      <div class="controls">
+        <span style="font-size:13px;color:var(--muted);">预设组合：</span>
+        <div class="btn-group" id="pos-preset-btns">
+          <button class="btn active" data-preset="top">各族最优 vs 基线</button>
+          <button class="btn" data-preset="dpace">dpace vs fixed_exp (s10400)</button>
+          <button class="btn" data-preset="layout">DMTP7 三布局 (s6800 & s12000)</button>
+          <button class="btn" data-preset="res">Residual DMTP 演化 (2800→4800)</button>
+          <button class="btn" data-preset="ratios">DFlash2 比例 1:9 / 1:1 / 9:1 (s7600)</button>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <h4 style="margin:0 0 6px;font-size:14px;color:#cbd5e1;">左图：无条件接受率 <code>p_k = accepted_k / drafts</code></h4>
+          <div class="chart-wrap" id="chart-pos-uncond"></div>
+        </div>
+        <div>
+          <h4 style="margin:0 0 6px;font-size:14px;color:#cbd5e1;">右图：逐位条件保留率 <code>c_k = p_k / p_{k-1}</code>（越高表示深层衰减越慢）</h4>
+          <div class="chart-wrap" id="chart-pos-cond"></div>
+        </div>
+      </div>
+      <div class="legend" id="legend-pos"></div>
+      <div class="callout">
+        <b>关键观察：</b>所有模型的条件保留率 <code>c_k</code> 均呈「U 型 / 后段上扬」特征（越能连续命中的位置往往属于确定性模板/公式片段，因此 <code>c_4..c_7</code> 逐步爬升至 0.74–0.77）。切换至 <b>「dpace vs fixed_exp」</b> 可以最清晰地看到 <code>dpace</code> 的数学本质：牺牲 <code>c_1</code> (-0.9pp)，将 <code>c_4..c_7</code> 整体拉高 <b>+1.3~1.6pp</b>！而如果将其与 <b>Residual DMTP</b>（用冻结原生 MTP 锁死 <code>c_1=0.759</code>）结合，就能同时吃满「高 <code>p1</code>」与「高深层 <code>c_3..c_7</code>」两头红利！
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. Throughput Pareto, Accuracy Stability & Alignment -->
+  <section id="sec-tps">
+    <h2 class="section-title">七、吞吐量帕累托前沿、质量无偏性与数值对齐排查 <span class="badge">工程落地维度</span></h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:15.5px;">接受长度 vs 四集合并吞吐量（token/s，TP8）</h3>
+        <p class="note-small" style="margin-top:0;">虚线为等轮耗时参考线（吞吐 ≈ 接受长度 / 单轮耗时）。注意 Red Hat DSpark 为 TP4，其余均为 TP8。</p>
+        <div class="chart-wrap" id="chart-pareto"></div>
+        <div class="legend" id="legend-pareto"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:15.5px;">两轮采样参数对比 & 数值对齐（TV）异常监控</h3>
+        <h4 style="margin:10px 0 6px;font-size:13px;color:var(--accent);">1) 上轮 (top_p=0.95, k=20) → 本轮 (top_p=0.8, k=100) 变化</h4>
+        <table class="compact-table">
+          <thead>
+            <tr><th>基线草稿</th><th>AIME25</th><th>GPQA</th><th>GSM8K</th><th>MT-Bench</th></tr>
+          </thead>
+          <tbody id="tbody-tworound"></tbody>
+        </table>
+        <p class="note-small">规律：收紧 top_p 至 0.8（同时放宽 top_k 至 100）后，GPQA 接受长度普遍小幅下降 (-0.05~-0.07)，而 GSM8K/MT-Bench/AIME25 普遍上升 (+0.01~+0.07)。</p>
+
+        <h4 style="margin:14px 0 6px;font-size:13px;color:var(--amber);">2) 训练-推理全词表 TV 对齐异常（TV &gt; 0.09 预警清单）</h4>
+        <div class="table-wrap" style="max-height:210px;">
+          <table class="compact-table">
+            <thead>
+              <tr><th>检查点</th><th>Step</th><th>最大全词表 TV</th><th>条件 TV</th><th>原因特征</th></tr>
+            </thead>
+            <tbody id="tbody-tv"></tbody>
+          </table>
+        </div>
+        <p class="note-small">注：高 TV 均来自单条测试 prompt 上 Top-16 截断边界重合 15/16（第 16 名候选被 Selector 赋予高概率但在 TP8 浮点差异下掉出 Top-16），固定运行时候选后条件 TV 均回落至 0.02–0.05。<b>Residual DMTP 1norm 全程 TV 仅 0.026–0.034，最为稳健。</b></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. Cross-Model Context -->
+  <section id="sec-cross">
+    <h2 class="section-title">八、跨模型横向坐标（全工作簿 74 组配置全景） <span class="badge">横向参照</span></h2>
+    <div class="card">
+      <div class="chart-wrap" id="chart-cross"></div>
+      <p class="note-small">
+        参考意义：在同采样协议下，Qwen3.8-27B 的 Inco DFlash2（3.559）与原生 MTP 7 步（3.522）已经达到与 MiMo-V2.6-Flash-RL DFlash（3.544）同一水平，仅略低于 MiMo-V2.6-Pro-RL DFlash（3.635）和 Qwen3-14B DSpark（3.624），且高于 GLM-5.3-Flash（3.376）与 DeepSeek-V4.1-Flash（3.061）。而 DeepSpec 自训的 <code>Residual DMTP 1norm (s4800, 3.388)</code> 已经超过 GLM-5.3-Flash 全部公开草稿！
+      </p>
+    </div>
+  </section>
+
+  <!-- 9. Actionable Roadmap -->
+  <section id="sec-roadmap">
+    <h2 class="section-title">九、下一步实验优先级建议 <span class="badge green">基于数据的行动清单</span></h2>
+    <div class="roadmap">
+      <div class="road-item">
+        <span class="badge green">P0 · 立即执行（零训练成本）</span>
+        <h4>1. 补测 Residual DMTP 已有更高步数检查点</h4>
+        <p>目前 <code>Residual DMTP</code> 只测到 4,800 步（3.3876），仍处于高斜率上升期；而磁盘上已有 <code>run1/step_10000</code>、<code>1norm/step_6000</code>、<code>1norm_hidden/step_5600</code>。立即补测现有更高步数并继续训练 <code>1norm</code> 至 10K–12K 步，预计单靠步数收敛即可达到 <b>3.46–3.52</b>，逼近原生 MTP 7 步。</p>
+      </div>
+      <div class="road-item">
+        <span class="badge red">P0 · 突破天花板核心实验</span>
+        <h4>2. 解决 4K 训练截断 + 测试 Sliding Window (w=2048)</h4>
+        <p>现有全部 DeepSpec 消融都受困于 4K 数据上限 + Full Attention 外推（GPQA 均长 11.3K 占 66% 权重）。建议：① 混入已生成的 8K/128K 长 thinking 样本（或将 <code>max_tokens</code> 扩至 16K–32K）；② 在 Residual DMTP / DFlash2 上对比 <code>sliding_attention (window=2048)</code>（同 Inco），既消除长上下文注意力偏移，又能显著降低长序列草稿延迟、提升吞吐。</p>
+      </div>
+      <div class="road-item">
+        <span class="badge amber">P1 · 强强正交组合</span>
+        <h4>3. 叠加四项已验证正交增益</h4>
+        <p>本次消融独立验证了四项正增益且尚未合体：<b>① Residual DMTP 冻结原生 MTP</b>（+0.15~0.20）+ <b>② slot_input_norm (1norm)</b>（+0.036）+ <b>③ DMTP7 SlotConv k=3,g=64</b>（+0.04 优于 DFlash2 conv）+ <b>④ dpace 动态位置权重</b>（拉高深层 c4..c7）。将其合体并配 <code>hidden</code> 布局，有望一举超越 Inco DFlash2（3.559）。</p>
+      </div>
+      <div class="road-item">
+        <span class="badge">P1 · 工程稳健性</span>
+        <h4>4. 优化 Selector Top-16 边界稳定性</h4>
+        <p>后期检查点出现多例 15/16 边界导致的全词表 TV 尖峰（高达 0.42–1.00）。建议验证增大 <code>selector_top_k</code>（如 16→32）或对 selector 重打分加轻微温度/logit 裁剪，评估是否既能消除 TP 浮点敏感性又能小幅提高高熵长推理的接受率。</p>
+      </div>
+      <div class="road-item">
+        <span class="badge">P2 · 及时止损收敛</span>
+        <h4>5. 停止低收益分支以节省算力</h4>
+        <p>以下路线已有充分消融结论，无需继续投入：① <code>DeepSpec MTP7</code> 直接微调原生 MTP（会灾难性遗忘长 CoT）；② <code>predecessor</code> 布局（全程弱于 <code>hidden</code>）；③ DFlash2 无 sTV 或 1:9/9:1 极端比例（已被 1:1 + dpace 全面支配）；④ 纯 <code>DSpark</code>（全面弱于 DMTP7 与 Residual DMTP）。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10. Full Interactive Explorer Table -->
+  <section id="sec-table">
+    <h2 class="section-title">十、全量实验数据检索表（74 组配置） <span class="badge">点击表头排序 · 支持筛选</span></h2>
+    <div class="card">
+      <div class="controls">
+        <div class="btn-group" id="table-filter-btns">
+          <button class="btn active" data-filter="q38_all">Qwen3.8 全部 (62)</button>
+          <button class="btn" data-filter="baseline">公开/原生基线 (4)</button>
+          <button class="btn" data-filter="residual_dmtp">Residual DMTP (6)</button>
+          <button class="btn" data-filter="dmtp7">DMTP7 系列 (22)</button>
+          <button class="btn" data-filter="dflash2">DFlash2 消融 (22)</button>
+          <button class="btn" data-filter="dspark_mtp7">DSpark & MTP7 (8)</button>
+          <button class="btn" data-filter="others">其他模型参照 (12)</button>
+        </div>
+        <input type="text" id="table-search" placeholder="搜索草稿名/步数..." style="margin-left:auto;min-width:200px;" />
+      </div>
+      <div class="table-wrap">
+        <table id="main-table">
+          <thead>
+            <tr>
+              <th data-col="model">主模型</th>
+              <th data-col="draft">草稿配置</th>
+              <th data-col="step">Step</th>
+              <th data-col="k">步数</th>
+              <th data-col="weighted">四集加权 ▼</th>
+              <th data-col="mean">四集均值</th>
+              <th data-col="AIME25">AIME25</th>
+              <th data-col="GPQA">GPQA</th>
+              <th data-col="GSM8K">GSM8K</th>
+              <th data-col="MTBench">MT-Bench</th>
+              <th data-col="think">思考</th>
+              <th data-col="answer">回答</th>
+              <th data-col="p1">p1</th>
+              <th data-col="p7">p7</th>
+              <th data-col="tps">合并 tok/s</th>
+              <th data-col="scores">得分 (A/G/GSM/MTB)</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-all"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+const DATA = __DATA_JSON__;
+
+// Color palette for Qwen3.8 series
+const SERIES_COLORS = {
+  "DeepSpec DMTP · 1norm run1": "#34d399",
+  "DeepSpec DMTP · 1norm hidden run1": "#2dd4bf",
+  "DeepSpec DMTP · run1": "#a3e635",
+  "DeepSpec DMTP7": "#c084fc",
+  "DeepSpec DMTP7 · original selector": "#a78bfa",
+  "DeepSpec DMTP7 · hidden selector": "#818cf8",
+  "DeepSpec DMTP7 · predecessor selector": "#6366f1",
+  "DeepSpec DFlash2 · sum1_sTV_run1": "#fbbf24",
+  "DeepSpec DFlash2 · sum1_sTV_dpace_run1": "#fb923c",
+  "DeepSpec DFlash2 · sum1_sTV-9-1_run1": "#f59e0b",
+  "DeepSpec DFlash2 · sum1_sTV-1-9_run1": "#d97706",
+  "DeepSpec DFlash2 · run3": "#92400e",
+  "DeepSpec DFlash2 · sum1_run1": "#78350f",
+  "DeepSpec DSpark": "#f472b6",
+  "DeepSpec MTP7": "#f87171",
+  "Inco DFlash2": "#38bdf8",
+  "原生 MTP · 7 步": "#60a5fa",
+  "Red Hat DSpark": "#94a3b8",
+  "原生 MTP": "#64748b",
+};
+
+const tooltip = document.getElementById("tooltip");
+function showTip(evt, html) {
+  tooltip.innerHTML = html;
+  tooltip.style.display = "block";
+  const pad = 14;
+  let x = evt.clientX + pad;
+  let y = evt.clientY + pad;
+  const r = tooltip.getBoundingClientRect();
+  if (x + r.width > window.innerWidth - 10) x = evt.clientX - r.width - pad;
+  if (y + r.height > window.innerHeight - 10) y = evt.clientY - r.height - pad;
+  tooltip.style.left = x + "px";
+  tooltip.style.top = y + "px";
+}
+function hideTip() { tooltip.style.display = "none"; }
+
+function svgEl(tag, attrs = {}, text = null) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text !== null) el.textContent = text;
+  return el;
+}
+
+// ================== 1. SCALING CURVES CHART ==================
+const hiddenSeries = new Set(["DeepSpec DFlash2 · run3", "DeepSpec DFlash2 · sum1_run1"]);
+let currentScalingMetric = "weighted";
+
+function renderScaling() {
+  const metric = currentScalingMetric;
+  const container = document.getElementById("chart-scaling");
+  const legendEl = document.getElementById("legend-scaling");
+  container.innerHTML = "";
+  legendEl.innerHTML = "";
+
+  const W = 1180, H = 430;
+  const M = { t: 22, r: 165, b: 44, l: 58 };
+  const pw = W - M.l - M.r, ph = H - M.t - M.b;
+
+  // Group DeepSpec runs
+  const byDraft = {};
+  const baselines = {};
+  for (const r of DATA.qwen38) {
+    if (r.group === "baseline") baselines[r.draft] = r;
+    else {
+      if (!byDraft[r.draft]) byDraft[r.draft] = [];
+      byDraft[r.draft].push(r);
+    }
+  }
+  for (const k of Object.keys(byDraft)) byDraft[k].sort((a, b) => a.step - b.step);
+
+  const seriesOrder = [
+    "DeepSpec DMTP · 1norm run1",
+    "DeepSpec DMTP · 1norm hidden run1",
+    "DeepSpec DMTP · run1",
+    "DeepSpec DMTP7",
+    "DeepSpec DMTP7 · original selector",
+    "DeepSpec DMTP7 · hidden selector",
+    "DeepSpec DMTP7 · predecessor selector",
+    "DeepSpec DFlash2 · sum1_sTV_run1",
+    "DeepSpec DFlash2 · sum1_sTV_dpace_run1",
+    "DeepSpec DFlash2 · sum1_sTV-9-1_run1",
+    "DeepSpec DFlash2 · sum1_sTV-1-9_run1",
+    "DeepSpec DSpark",
+    "DeepSpec MTP7",
+    "DeepSpec DFlash2 · run3",
+    "DeepSpec DFlash2 · sum1_run1",
+  ].filter(k => byDraft[k]);
+
+  // Compute Y bounds across visible series + baselines
+  let vals = [];
+  for (const k of seriesOrder) {
+    if (hiddenSeries.has(k)) continue;
+    for (const r of byDraft[k]) vals.push(r[metric]);
+  }
+  const baseRefs = ["Inco DFlash2", "原生 MTP · 7 步", "Red Hat DSpark"];
+  for (const b of baseRefs) if (baselines[b]) vals.push(baselines[b][metric]);
+
+  let yMin = Math.min(...vals), yMax = Math.max(...vals);
+  const yPad = (yMax - yMin) * 0.10 || 0.2;
+  yMin = Math.floor((yMin - yPad) * 20) / 20;
+  yMax = Math.ceil((yMax + yPad) * 20) / 20;
+
+  const xMin = 0, xMax = 14800;
+  const xScale = x => M.l + ((x - xMin) / (xMax - xMin)) * pw;
+  const yScale = y => M.t + ph - ((y - yMin) / (yMax - yMin)) * ph;
+
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;min-width:760px;" });
+
+  // Grid lines
+  const yTicks = 6;
+  for (let i = 0; i <= yTicks; i++) {
+    const yv = yMin + (i / yTicks) * (yMax - yMin);
+    const yp = yScale(yv);
+    svg.appendChild(svgEl("line", { x1: M.l, x2: W - M.r, y1: yp, y2: yp, stroke: "#1e2b47", "stroke-width": 1 }));
+    svg.appendChild(svgEl("text", { x: M.l - 8, y: yp + 4, fill: "#93a4c3", "font-size": 11, "text-anchor": "end" }, yv.toFixed(2)));
+  }
+  for (const sx of [0, 1600, 2800, 4800, 7600, 10400, 12000, 14000]) {
+    const xp = xScale(sx);
+    svg.appendChild(svgEl("line", { x1: xp, x2: xp, y1: M.t, y2: H - M.b, stroke: "#1a243d", "stroke-dasharray": "3 3" }));
+    svg.appendChild(svgEl("text", { x: xp, y: H - M.b + 16, fill: "#93a4c3", "font-size": 11, "text-anchor": "middle" }, sx === 0 ? "0 (Pretrained)" : sx));
+  }
+  // Epoch markers
+  for (let ep = 1; ep <= 5; ep++) {
+    const sx = ep * 2862;
+    if (sx <= xMax) {
+      const xp = xScale(sx);
+      svg.appendChild(svgEl("text", { x: xp, y: H - M.b + 31, fill: "#64748b", "font-size": 10, "text-anchor": "middle" }, `~${ep}ep`));
+    }
+  }
+  svg.appendChild(svgEl("text", { x: M.l + pw / 2, y: H - 2, fill: "#93a4c3", "font-size": 11.5, "text-anchor": "middle" }, "训练步数 (global_batch_size=512, 1 epoch ≈ 2,862 steps)"));
+
+  // Baseline reference horizontal lines
+  const baseStyles = {
+    "Inco DFlash2": { color: "#38bdf8", dash: "6 4" },
+    "原生 MTP · 7 步": { color: "#60a5fa", dash: "3 3" },
+    "Red Hat DSpark": { color: "#94a3b8", dash: "2 4" },
+  };
+  // Sort baseline labels to avoid overlap
+  const baseItems = baseRefs.filter(b => baselines[b]).map(b => ({ name: b, val: baselines[b][metric], y: yScale(baselines[b][metric]) })).sort((a, b) => a.y - b.y);
+  let lastLabelY = -999;
+  for (const bi of baseItems) {
+    const st = baseStyles[bi.name];
+    svg.appendChild(svgEl("line", {
+      x1: M.l, x2: W - M.r, y1: bi.y, y2: bi.y,
+      stroke: st.color, "stroke-width": 1.6, "stroke-dasharray": st.dash, opacity: 0.9
+    }));
+    let ly = bi.y + 4;
+    if (ly - lastLabelY < 13) ly = lastLabelY + 13;
+    lastLabelY = ly;
+    svg.appendChild(svgEl("text", {
+      x: W - M.r + 6, y: ly, fill: st.color, "font-size": 11, "font-weight": 600
+    }, `${bi.name} (${bi.val.toFixed(3)})`));
+  }
+
+  // Draw MTP7 step=0 connector from 原生 MTP 7步 to s800
+  if (!hiddenSeries.has("DeepSpec MTP7") && baselines["原生 MTP · 7 步"] && byDraft["DeepSpec MTP7"]) {
+    const p0 = baselines["原生 MTP · 7 步"][metric];
+    const p1 = byDraft["DeepSpec MTP7"][0];
+    svg.appendChild(svgEl("line", {
+      x1: xScale(0), y1: yScale(p0), x2: xScale(p1.step), y2: yScale(p1[metric]),
+      stroke: "#f87171", "stroke-width": 1.6, "stroke-dasharray": "4 3", opacity: 0.7
+    }));
+  }
+
+  // Draw series lines and dots
+  for (const name of seriesOrder) {
+    const pts = byDraft[name];
+    const col = SERIES_COLORS[name] || "#ccc";
+    const isRes = name.startsWith("DeepSpec DMTP ·");
+    const isHidden = hiddenSeries.has(name);
+
+    // Legend item
+    const li = document.createElement("span");
+    li.className = "legend-item" + (isHidden ? " dim" : "");
+    li.innerHTML = `<span class="swatch" style="background:${col};height:${isRes ? 4 : 3}px"></span>${pts[0].short}`;
+    li.onclick = () => {
+      if (hiddenSeries.has(name)) hiddenSeries.delete(name); else hiddenSeries.add(name);
+      renderScaling();
+    };
+    legendEl.appendChild(li);
+
+    if (isHidden) continue;
+
+    if (pts.length > 1) {
+      const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xScale(p.step).toFixed(1)},${yScale(p[metric]).toFixed(1)}`).join(" ");
+      svg.appendChild(svgEl("path", {
+        d, fill: "none", stroke: col,
+        "stroke-width": isRes ? 3.2 : (name === "DeepSpec MTP7" ? 2.4 : 2.0),
+        opacity: isRes ? 1 : 0.88
+      }));
+    }
+
+    for (const p of pts) {
+      const cx = xScale(p.step), cy = yScale(p[metric]);
+      const dot = svgEl("circle", {
+        cx, cy, r: isRes ? 5 : 3.8, fill: col, stroke: "#0b1020", "stroke-width": 1.2, style: "cursor:pointer"
+      });
+      dot.addEventListener("mousemove", evt => {
+        showTip(evt, `
+          <div class="tt-title">${p.draft} · step ${p.step}</div>
+          <div class="tt-row"><span class="tt-k">四集加权 / 均值</span><span class="tt-v">${p.weighted.toFixed(4)} / ${p.mean.toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">AIME25 / GPQA</span><span class="tt-v">${p.AIME25.toFixed(3)} / ${p.GPQA.toFixed(3)}</span></div>
+          <div class="tt-row"><span class="tt-k">GSM8K / MT-Bench</span><span class="tt-v">${p.GSM8K.toFixed(3)} / ${p.MTBench.toFixed(3)}</span></div>
+          <div class="tt-row"><span class="tt-k">思考 / 回答</span><span class="tt-v">${p.think.toFixed(3)} / ${p.answer.toFixed(3)}</span></div>
+          <div class="tt-row"><span class="tt-k">p1 / p2 / p7</span><span class="tt-v">${p.p[0].toFixed(3)} / ${p.p[1].toFixed(3)} / ${p.p[6].toFixed(3)}</span></div>
+          <div class="tt-row"><span class="tt-k">四集合并吞吐</span><span class="tt-v">${p.tps.toFixed(0)} tok/s</span></div>
+          <div style="margin-top:4px;font-size:11px;color:#93a4c3;">${p.note}</div>
+        `);
+      });
+      dot.addEventListener("mouseleave", hideTip);
+      svg.appendChild(dot);
+    }
+  }
+  container.appendChild(svg);
+}
+
+document.querySelectorAll("#scaling-metric-btns .btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#scaling-metric-btns .btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentScalingMetric = btn.dataset.metric;
+    renderScaling();
+  };
+});
+
+// ================== 2. DECOMPOSITION CHART (1 + p1 + sum(p2..7)) ==================
+function renderDecomp() {
+  const container = document.getElementById("chart-decomp");
+  const picks = [
+    ["Inco DFlash2", null],
+    ["原生 MTP · 7 步", null],
+    ["DeepSpec DMTP · 1norm run1", 4800],
+    ["Red Hat DSpark", null],
+    ["DeepSpec DMTP · 1norm hidden run1", 4800],
+    ["DeepSpec DMTP · run1", 4800],
+    ["DeepSpec DMTP7", 14000],
+    ["DeepSpec DMTP7 · original selector", 12000],
+    ["DeepSpec DMTP7 · hidden selector", 12000],
+    ["DeepSpec DFlash2 · sum1_sTV_run1", 12000],
+    ["DeepSpec DFlash2 · sum1_sTV_dpace_run1", 10400],
+    ["DeepSpec DSpark", 14000],
+  ].map(([d, s]) => DATA.qwen38.find(r => r.draft === d && r.step === s)).filter(Boolean);
+
+  const W = 640, H = 370, M = { t: 18, r: 58, b: 36, l: 195 };
+  const pw = W - M.l - M.r, ph = H - M.t - M.b;
+  const barH = ph / picks.length;
+  const xScale = v => M.l + (v / 3.85) * pw;
+
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;" });
+  for (const xt of [0, 1, 2, 3, 3.5]) {
+    const xp = xScale(xt);
+    svg.appendChild(svgEl("line", { x1: xp, x2: xp, y1: M.t, y2: H - M.b, stroke: "#1e2b47" }));
+    svg.appendChild(svgEl("text", { x: xp, y: H - M.b + 15, fill: "#93a4c3", "font-size": 10.5, "text-anchor": "middle" }, xt));
+  }
+
+  picks.forEach((r, idx) => {
+    const y = M.t + idx * barH + 4;
+    const bh = barH - 8;
+    const base1 = 1.0;
+    const p1 = r.p[0];
+    const rest = r.p.slice(1).reduce((a, b) => a + b, 0);
+    const lbl = r.step ? `${r.short} (s${r.step})` : r.short;
+    svg.appendChild(svgEl("text", { x: M.l - 8, y: y + bh / 2 + 4, fill: r.group === "residual_dmtp" ? "#6ee7b7" : (r.group === "baseline" ? "#7dd3fc" : "#cbd5e1"), "font-size": 11, "text-anchor": "end", "font-weight": r.group === "residual_dmtp" ? 700 : 400 }, lbl));
+
+    const segs = [
+      { x0: 0, w: base1, fill: "#334155", name: "目标基准 1.0" },
+      { x0: base1, w: p1, fill: r.group === "residual_dmtp" ? "#34d399" : "#38bdf8", name: `第1位 p1=${p1.toFixed(3)}` },
+      { x0: base1 + p1, w: rest, fill: r.group === "residual_dmtp" ? "#818cf8" : "#a78bfa", name: `后位和 Σp2..k=${rest.toFixed(3)}` },
+    ];
+    for (const s of segs) {
+      const rect = svgEl("rect", {
+        x: xScale(s.x0), y, width: Math.max(0, xScale(s.x0 + s.w) - xScale(s.x0)), height: bh,
+        fill: s.fill, rx: 2, style: "cursor:pointer"
+      });
+      rect.addEventListener("mousemove", evt => {
+        showTip(evt, `
+          <div class="tt-title">${lbl}</div>
+          <div class="tt-row"><span class="tt-k">总接受长度</span><span class="tt-v">${r.weighted.toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">第 1 位 p1</span><span class="tt-v">${p1.toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">后位之和 Σp2..${r.k}</span><span class="tt-v">${rest.toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">四集吞吐</span><span class="tt-v">${r.tps.toFixed(0)} tok/s</span></div>
+        `);
+      });
+      rect.addEventListener("mouseleave", hideTip);
+      svg.appendChild(rect);
+    }
+    svg.appendChild(svgEl("text", { x: xScale(r.weighted) + 5, y: y + bh / 2 + 4, fill: "#fff", "font-size": 11, "font-weight": 600 }, r.weighted.toFixed(3)));
+  });
+
+  // Legend top
+  const litems = [
+    ["#334155", "目标 token (1.0)"],
+    ["#34d399", "Residual DMTP p1 (冻结原生MTP ≈0.759)"],
+    ["#38bdf8", "其他模型 p1"],
+    ["#a78bfa", "后位贡献 Σp2..k"],
+  ];
+  let lx = M.l;
+  litems.forEach(([c, t]) => {
+    svg.appendChild(svgEl("rect", { x: lx, y: H - 14, width: 10, height: 10, fill: c, rx: 2 }));
+    svg.appendChild(svgEl("text", { x: lx + 14, y: H - 5, fill: "#93a4c3", "font-size": 10 }, t));
+    lx += t.length * 7.5 + 24;
+  });
+  container.appendChild(svg);
+
+  // Residual table
+  const resRows = [
+    ["DeepSpec DMTP · run1", 2800],
+    ["DeepSpec DMTP · 1norm run1", 2800],
+    ["DeepSpec DMTP · 1norm hidden run1", 2800],
+    ["DeepSpec DMTP · run1", 4800],
+    ["DeepSpec DMTP · 1norm run1", 4800],
+    ["DeepSpec DMTP · 1norm hidden run1", 4800],
+    ["DeepSpec DMTP7", 14000],
+    ["DeepSpec DFlash2 · sum1_sTV_run1", 12000],
+    ["Inco DFlash2", null],
+  ].map(([d, s]) => DATA.qwen38.find(r => r.draft === d && r.step === s)).filter(Boolean);
+  const tb = document.getElementById("tbody-residual");
+  tb.innerHTML = resRows.map(r => `
+    <tr style="${r.draft === 'DeepSpec DMTP · 1norm run1' && r.step === 4800 ? 'background:rgba(52,211,153,0.10);' : ''}">
+      <td>${r.short}</td>
+      <td>${r.step ?? '-'}</td>
+      <td class="${r.weighted >= 3.36 ? 'num-hi' : ''}">${r.weighted.toFixed(4)}</td>
+      <td>${r.GPQA.toFixed(3)}</td>
+      <td>${r.GSM8K.toFixed(3)}</td>
+      <td class="${r.p[0] >= 0.755 ? 'num-hi' : ''}">${r.p[0].toFixed(3)}</td>
+      <td>${r.cond[1].toFixed(3)}</td>
+      <td>${r.p[6].toFixed(3)}</td>
+      <td>${r.tps.toFixed(0)}</td>
+    </tr>
+  `).join("");
+}
+
+// ================== 3. LENGTH GAP & MTP7 FORGETTING ==================
+function renderLengthAnalysis() {
+  const inco = DATA.qwen38.find(r => r.draft === "Inco DFlash2");
+  const models = [
+    { label: "Res-DMTP 1norm (s4800)", r: DATA.qwen38.find(x => x.draft === "DeepSpec DMTP · 1norm run1" && x.step === 4800), col: "#34d399" },
+    { label: "DMTP7 sandwich (s14000)", r: DATA.qwen38.find(x => x.draft === "DeepSpec DMTP7" && x.step === 14000), col: "#c084fc" },
+    { label: "DFlash2 sTV 1:1 (s12000)", r: DATA.qwen38.find(x => x.draft === "DeepSpec DFlash2 · sum1_sTV_run1" && x.step === 12000), col: "#fbbf24" },
+    { label: "DSpark (s14000)", r: DATA.qwen38.find(x => x.draft === "DeepSpec DSpark" && x.step === 14000), col: "#f472b6" },
+    { label: "原生 MTP · 7 步", r: DATA.qwen38.find(x => x.draft === "原生 MTP · 7 步"), col: "#60a5fa" },
+  ];
+  const dsets = [
+    { key: "GSM8K", name: "GSM8K", len: "397 tok (≤4K)" },
+    { key: "MTBench", name: "MT-Bench", len: "5,173 tok (1.3×)" },
+    { key: "GPQA", name: "GPQA Diamond", len: "11,347 tok (2.8×)" },
+    { key: "AIME25", name: "AIME25", len: "14,886 tok (3.6×)" },
+  ];
+
+  // Chart 1: Delta vs Inco DFlash2
+  const c1 = document.getElementById("chart-length-gap");
+  const W = 600, H = 310, M = { t: 22, r: 20, b: 64, l: 52 };
+  const pw = W - M.l - M.r, ph = H - M.t - M.b;
+  const yMin = -0.60, yMax = 0.20;
+  const yScale = v => M.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+  const svg1 = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;" });
+
+  for (const yt of [-0.6, -0.4, -0.2, 0, 0.2]) {
+    const yp = yScale(yt);
+    svg1.appendChild(svgEl("line", { x1: M.l, x2: W - M.r, y1: yp, y2: yp, stroke: yt === 0 ? "#38bdf8" : "#1e2b47", "stroke-width": yt === 0 ? 1.5 : 1, "stroke-dasharray": yt === 0 ? "5 3" : "" }));
+    svg1.appendChild(svgEl("text", { x: M.l - 7, y: yp + 4, fill: yt === 0 ? "#38bdf8" : "#93a4c3", "font-size": 10.5, "text-anchor": "end" }, (yt > 0 ? "+" : "") + yt.toFixed(1)));
+  }
+
+  const gw = pw / dsets.length;
+  const bw = (gw - 22) / models.length;
+  dsets.forEach((ds, di) => {
+    const gx = M.l + di * gw + 11;
+    svg1.appendChild(svgEl("text", { x: gx + (gw - 22) / 2, y: H - M.b + 16, fill: "#e2e8f0", "font-size": 11.5, "font-weight": 600, "text-anchor": "middle" }, ds.name));
+    svg1.appendChild(svgEl("text", { x: gx + (gw - 22) / 2, y: H - M.b + 30, fill: di === 0 ? "#34d399" : "#f87171", "font-size": 10, "text-anchor": "middle" }, ds.len));
+    models.forEach((m, mi) => {
+      const delta = m.r[ds.key] - inco[ds.key];
+      const y0 = yScale(0), yv = yScale(delta);
+      const rect = svgEl("rect", {
+        x: gx + mi * bw + 1, y: Math.min(y0, yv), width: bw - 2, height: Math.max(2, Math.abs(yv - y0)),
+        fill: m.col, rx: 2, style: "cursor:pointer"
+      });
+      rect.addEventListener("mousemove", evt => {
+        showTip(evt, `
+          <div class="tt-title">${m.label} · ${ds.name}</div>
+          <div class="tt-row"><span class="tt-k">本模型接受长度</span><span class="tt-v">${m.r[ds.key].toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">Inco DFlash2</span><span class="tt-v">${inco[ds.key].toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">相对差值 Δ</span><span class="tt-v" style="color:${delta >= 0 ? '#34d399' : '#f87171'}">${delta >= 0 ? '+' : ''}${delta.toFixed(4)}</span></div>
+        `);
+      });
+      rect.addEventListener("mouseleave", hideTip);
+      svg1.appendChild(rect);
+    });
+  });
+  // Legend
+  let lx = M.l;
+  models.forEach(m => {
+    svg1.appendChild(svgEl("rect", { x: lx, y: H - 15, width: 9, height: 9, fill: m.col, rx: 2 }));
+    svg1.appendChild(svgEl("text", { x: lx + 12, y: H - 7, fill: "#cbd5e1", "font-size": 9.8 }, m.label));
+    lx += m.label.length * 5.6 + 22;
+  });
+  c1.appendChild(svg1);
+
+  // Chart 2: DeepSpec MTP7 forgetting divergence
+  const c2 = document.getElementById("chart-mtp7-forget");
+  const native7 = DATA.qwen38.find(x => x.draft === "原生 MTP · 7 步");
+  const mtp7Pts = [
+    { step: 0, ...native7 },
+    ...DATA.qwen38.filter(x => x.draft === "DeepSpec MTP7").sort((a, b) => a.step - b.step)
+  ];
+  const svg2 = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;" });
+  const xS2 = s => M.l + (s / 6000) * pw;
+  const yS2 = v => M.t + ph - ((v - (-0.50)) / (0.50 - (-0.50))) * ph;
+  for (const yt of [-0.4, -0.2, 0, 0.2, 0.4]) {
+    const yp = yS2(yt);
+    svg2.appendChild(svgEl("line", { x1: M.l, x2: W - M.r, y1: yp, y2: yp, stroke: yt === 0 ? "#94a3b8" : "#1e2b47", "stroke-dasharray": yt === 0 ? "5 3" : "" }));
+    svg2.appendChild(svgEl("text", { x: M.l - 7, y: yp + 4, fill: "#93a4c3", "font-size": 10.5, "text-anchor": "end" }, (yt > 0 ? "+" : "") + yt.toFixed(1)));
+  }
+  for (const st of [0, 800, 1400, 3600, 5800]) {
+    const xp = xS2(st);
+    svg2.appendChild(svgEl("text", { x: xp, y: H - M.b + 16, fill: "#93a4c3", "font-size": 10.5, "text-anchor": "middle" }, st === 0 ? "原生(0)" : `s${st}`));
+  }
+  const lines = [
+    { key: "GSM8K", label: "GSM8K (397 tok) ↑ +0.42", col: "#34d399" },
+    { key: "MTBench", label: "MT-Bench (5.2K tok) ↓ -0.21", col: "#fbbf24" },
+    { key: "AIME25", label: "AIME25 (14.9K tok) ↓ -0.40", col: "#fb923c" },
+    { key: "GPQA", label: "GPQA (11.3K tok) ↓ -0.43", col: "#f87171" },
+  ];
+  lines.forEach((ln, idx) => {
+    const d = mtp7Pts.map((p, i) => `${i === 0 ? "M" : "L"}${xS2(p.step).toFixed(1)},${yS2(p[ln.key] - native7[ln.key]).toFixed(1)}`).join(" ");
+    svg2.appendChild(svgEl("path", { d, fill: "none", stroke: ln.col, "stroke-width": 2.6 }));
+    mtp7Pts.forEach(p => {
+      const dv = p[ln.key] - native7[ln.key];
+      const dot = svgEl("circle", { cx: xS2(p.step), cy: yS2(dv), r: 4, fill: ln.col, stroke: "#0b1020", "stroke-width": 1.2, style: "cursor:pointer" });
+      dot.addEventListener("mousemove", evt => {
+        showTip(evt, `
+          <div class="tt-title">DeepSpec MTP7 · step ${p.step} · ${ln.key}</div>
+          <div class="tt-row"><span class="tt-k">当前接受长度</span><span class="tt-v">${p[ln.key].toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">相对原生 MTP 7 步</span><span class="tt-v" style="color:${dv >= 0 ? '#34d399' : '#f87171'}">${dv >= 0 ? '+' : ''}${dv.toFixed(4)}</span></div>
+        `);
+      });
+      dot.addEventListener("mouseleave", hideTip);
+      svg2.appendChild(dot);
+    });
+    svg2.appendChild(svgEl("rect", { x: M.l + (idx % 2) * 260, y: H - 30 + Math.floor(idx / 2) * 16, width: 10, height: 10, fill: ln.col, rx: 2 }));
+    svg2.appendChild(svgEl("text", { x: M.l + (idx % 2) * 260 + 14, y: H - 21 + Math.floor(idx / 2) * 16, fill: "#cbd5e1", "font-size": 10.5 }, ln.label));
+  });
+  c2.appendChild(svg2);
+
+  // Phase table
+  const phasePicks = [
+    ["Inco DFlash2", null],
+    ["原生 MTP · 7 步", null],
+    ["DeepSpec DMTP · 1norm run1", 4800],
+    ["DeepSpec DMTP · 1norm hidden run1", 4800],
+    ["DeepSpec DMTP7", 14000],
+    ["DeepSpec DMTP7 · original selector", 12000],
+    ["DeepSpec DMTP7 · hidden selector", 12000],
+    ["DeepSpec DFlash2 · sum1_sTV_run1", 12000],
+    ["DeepSpec DFlash2 · sum1_sTV_dpace_run1", 10400],
+    ["DeepSpec DSpark", 14000],
+    ["DeepSpec MTP7", 800],
+    ["DeepSpec MTP7", 5800],
+  ].map(([d, s]) => DATA.qwen38.find(x => x.draft === d && x.step === s)).filter(Boolean);
+
+  document.getElementById("tbody-phase").innerHTML = phasePicks.map(r => {
+    const fmt = ds => `${r.phase_ds[ds]["思考"].avg_len.toFixed(2)} / <b>${r.phase_ds[ds]["回答"].avg_len.toFixed(2)}</b>`;
+    return `<tr>
+      <td>${r.short}</td><td>${r.step ?? '-'}</td>
+      <td>${fmt("AIME25")}</td><td>${fmt("GPQA Diamond")}</td>
+      <td>${fmt("GSM8K")}</td><td>${fmt("MT-Bench")}</td>
+      <td>${r.think.toFixed(3)}</td><td><b>${r.answer.toFixed(3)}</b></td>
+    </tr>`;
+  }).join("");
+}
+
+// ================== 4. THREE MINI ABLATION CHARTS ==================
+function renderMiniLineChart(containerId, seriesList, xTicks, yBounds) {
+  const el = document.getElementById(containerId);
+  const W = 400, H = 225, M = { t: 16, r: 16, b: 48, l: 42 };
+  const pw = W - M.l - M.r, ph = H - M.t - M.b;
+  const xMin = Math.min(...xTicks), xMax = Math.max(...xTicks);
+  const xS = x => M.l + ((x - xMin) / (xMax - xMin || 1)) * pw;
+  const yS = y => M.t + ph - ((y - yBounds[0]) / (yBounds[1] - yBounds[0])) * ph;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;" });
+
+  for (let i = 0; i <= 4; i++) {
+    const yv = yBounds[0] + (i / 4) * (yBounds[1] - yBounds[0]);
+    const yp = yS(yv);
+    svg.appendChild(svgEl("line", { x1: M.l, x2: W - M.r, y1: yp, y2: yp, stroke: "#1e2b47" }));
+    svg.appendChild(svgEl("text", { x: M.l - 6, y: yp + 3.5, fill: "#93a4c3", "font-size": 9.5, "text-anchor": "end" }, yv.toFixed(2)));
+  }
+  for (const xt of xTicks) {
+    const xp = xS(xt);
+    svg.appendChild(svgEl("text", { x: xp, y: H - M.b + 13, fill: "#93a4c3", "font-size": 9.5, "text-anchor": "middle" }, xt >= 1000 ? (xt / 1000) + "k" : xt));
+  }
+
+  seriesList.forEach((s, idx) => {
+    const pts = DATA.qwen38.filter(r => r.draft === s.draft).sort((a, b) => a.step - b.step);
+    if (pts.length > 1) {
+      const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${xS(p.step).toFixed(1)},${yS(p.weighted).toFixed(1)}`).join(" ");
+      svg.appendChild(svgEl("path", { d, fill: "none", stroke: s.col, "stroke-width": 2.2, "stroke-dasharray": s.dash || "" }));
+    }
+    pts.forEach(p => {
+      const dot = svgEl("circle", { cx: xS(p.step), cy: yS(p.weighted), r: 3.6, fill: s.col, stroke: "#0b1020", "stroke-width": 1, style: "cursor:pointer" });
+      dot.addEventListener("mousemove", evt => {
+        showTip(evt, `
+          <div class="tt-title">${s.label} · step ${p.step}</div>
+          <div class="tt-row"><span class="tt-k">四集加权</span><span class="tt-v">${p.weighted.toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">GPQA / GSM8K</span><span class="tt-v">${p.GPQA.toFixed(3)} / ${p.GSM8K.toFixed(3)}</span></div>
+          <div class="tt-row"><span class="tt-k">p1 / p7</span><span class="tt-v">${p.p[0].toFixed(3)} / ${p.p[6].toFixed(3)}</span></div>
+          <div class="tt-row"><span class="tt-k">吞吐</span><span class="tt-v">${p.tps.toFixed(0)} tok/s</span></div>
+        `);
+      });
+      dot.addEventListener("mouseleave", hideTip);
+      svg.appendChild(dot);
+    });
+    const lx = M.l + (idx % 2) * 175;
+    const ly = H - 25 + Math.floor(idx / 2) * 14;
+    svg.appendChild(svgEl("rect", { x: lx, y: ly - 7, width: 9, height: 9, fill: s.col, rx: 2 }));
+    svg.appendChild(svgEl("text", { x: lx + 12, y: ly + 1, fill: "#cbd5e1", "font-size": 9.8 }, s.label));
+  });
+  el.appendChild(svg);
+}
+
+function renderAblationMiniCharts() {
+  renderMiniLineChart("chart-ab-dflash2", [
+    { draft: "DeepSpec DFlash2 · sum1_sTV_run1", label: "sTV 1:1 (fixed_exp)", col: "#fbbf24" },
+    { draft: "DeepSpec DFlash2 · sum1_sTV_dpace_run1", label: "sTV 1:1 + dpace", col: "#34d399" },
+    { draft: "DeepSpec DFlash2 · sum1_sTV-9-1_run1", label: "sTV 9:1", col: "#fb923c", dash: "4 2" },
+    { draft: "DeepSpec DFlash2 · sum1_sTV-1-9_run1", label: "sTV 1:9", col: "#f87171", dash: "2 2" },
+  ], [1600, 4800, 7600, 10400, 12000, 14000], [2.60, 3.26]);
+
+  renderMiniLineChart("chart-ab-arch", [
+    { draft: "DeepSpec DMTP7", label: "DMTP7 sandwich_1norm", col: "#c084fc" },
+    { draft: "DeepSpec DMTP7 · hidden selector", label: "DMTP7 hidden sel", col: "#818cf8" },
+    { draft: "DeepSpec DFlash2 · sum1_sTV_run1", label: "DFlash2 sTV 1:1", col: "#fbbf24" },
+    { draft: "DeepSpec DSpark", label: "DSpark (Markov)", col: "#f472b6", dash: "4 2" },
+  ], [2800, 4800, 7600, 10400, 12000, 14000], [2.88, 3.32]);
+
+  renderMiniLineChart("chart-ab-layout", [
+    { draft: "DeepSpec DMTP7 · hidden selector", label: "hidden 布局", col: "#34d399" },
+    { draft: "DeepSpec DMTP7 · original selector", label: "original 布局", col: "#a78bfa" },
+    { draft: "DeepSpec DMTP7 · predecessor selector", label: "predecessor 布局", col: "#f87171", dash: "4 2" },
+  ], [1600, 2800, 4800, 6800, 9600, 12000], [2.72, 3.30]);
+}
+
+// ================== 5. PER-POSITION & CONDITIONAL RETENTION ==================
+const POS_PRESETS = {
+  top: [
+    ["Inco DFlash2", null, "#38bdf8"],
+    ["原生 MTP · 7 步", null, "#60a5fa"],
+    ["DeepSpec DMTP · 1norm run1", 4800, "#34d399"],
+    ["DeepSpec DMTP7", 14000, "#c084fc"],
+    ["DeepSpec DFlash2 · sum1_sTV_run1", 12000, "#fbbf24"],
+    ["DeepSpec DSpark", 14000, "#f472b6"],
+  ],
+  dpace: [
+    ["DeepSpec DFlash2 · sum1_sTV_dpace_run1", 10400, "#34d399"],
+    ["DeepSpec DFlash2 · sum1_sTV_run1", 10400, "#fbbf24"],
+    ["DeepSpec DFlash2 · sum1_sTV_dpace_run1", 7600, "#2dd4bf"],
+    ["DeepSpec DFlash2 · sum1_sTV_run1", 7600, "#fb923c"],
+    ["Inco DFlash2", null, "#38bdf8"],
+  ],
+  layout: [
+    ["DeepSpec DMTP7 · hidden selector", 12000, "#34d399"],
+    ["DeepSpec DMTP7 · original selector", 12000, "#a78bfa"],
+    ["DeepSpec DMTP7 · hidden selector", 6800, "#2dd4bf"],
+    ["DeepSpec DMTP7 · original selector", 6800, "#c084fc"],
+    ["DeepSpec DMTP7 · predecessor selector", 6800, "#f87171"],
+  ],
+  res: [
+    ["Inco DFlash2", null, "#38bdf8"],
+    ["DeepSpec DMTP · 1norm run1", 4800, "#34d399"],
+    ["DeepSpec DMTP · 1norm hidden run1", 4800, "#2dd4bf"],
+    ["DeepSpec DMTP · run1", 4800, "#a3e635"],
+    ["DeepSpec DMTP · 1norm run1", 2800, "#fbbf24"],
+    ["DeepSpec DFlash2 · sum1_sTV_run1", 4800, "#f87171"],
+  ],
+  ratios: [
+    ["DeepSpec DFlash2 · sum1_sTV_run1", 7600, "#fbbf24"],
+    ["DeepSpec DFlash2 · sum1_sTV-9-1_run1", 7600, "#fb923c"],
+    ["DeepSpec DFlash2 · sum1_sTV-1-9_run1", 7600, "#f87171"],
+    ["DeepSpec DFlash2 · sum1_sTV_dpace_run1", 7600, "#34d399"],
+  ],
+};
+
+function renderPosCharts(presetKey) {
+  const items = POS_PRESETS[presetKey].map(([d, s, col]) => ({
+    r: DATA.qwen38.find(x => x.draft === d && x.step === s), col
+  })).filter(x => x.r);
+
+  function draw(containerId, field, yMin, yMax) {
+    const el = document.getElementById(containerId);
+    el.innerHTML = "";
+    const W = 560, H = 280, M = { t: 18, r: 22, b: 36, l: 48 };
+    const pw = W - M.l - M.r, ph = H - M.t - M.b;
+    const xS = i => M.l + (i / 6) * pw;
+    const yS = v => M.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;" });
+
+    for (let i = 0; i <= 5; i++) {
+      const yv = yMin + (i / 5) * (yMax - yMin);
+      const yp = yS(yv);
+      svg.appendChild(svgEl("line", { x1: M.l, x2: W - M.r, y1: yp, y2: yp, stroke: "#1e2b47" }));
+      svg.appendChild(svgEl("text", { x: M.l - 7, y: yp + 4, fill: "#93a4c3", "font-size": 10.5, "text-anchor": "end" }, (yv * 100).toFixed(0) + "%"));
+    }
+    for (let i = 0; i < 7; i++) {
+      const xp = xS(i);
+      svg.appendChild(svgEl("line", { x1: xp, x2: xp, y1: M.t, y2: H - M.b, stroke: "#18233b", "stroke-dasharray": "3 3" }));
+      svg.appendChild(svgEl("text", { x: xp, y: H - M.b + 16, fill: "#cbd5e1", "font-size": 11, "text-anchor": "middle" }, `Pos ${i + 1}`));
+    }
+
+    items.forEach(({ r, col }) => {
+      const arr = r[field].slice(0, 7);
+      const d = arr.map((v, i) => `${i === 0 ? "M" : "L"}${xS(i).toFixed(1)},${yS(v).toFixed(1)}`).join(" ");
+      svg.appendChild(svgEl("path", { d, fill: "none", stroke: col, "stroke-width": 2.4 }));
+      arr.forEach((v, i) => {
+        const dot = svgEl("circle", { cx: xS(i), cy: yS(v), r: 4, fill: col, stroke: "#0b1020", "stroke-width": 1.2, style: "cursor:pointer" });
+        dot.addEventListener("mousemove", evt => {
+          const lbl = r.step ? `${r.short} (s${r.step})` : r.short;
+          showTip(evt, `
+            <div class="tt-title">${lbl} · Pos ${i + 1}</div>
+            <div class="tt-row"><span class="tt-k">无条件接受率 p${i + 1}</span><span class="tt-v">${(r.p[i] * 100).toFixed(2)}%</span></div>
+            <div class="tt-row"><span class="tt-k">条件保留率 c${i + 1}</span><span class="tt-v">${(r.cond[i] * 100).toFixed(2)}%</span></div>
+            <div class="tt-row"><span class="tt-k">四集加权长度</span><span class="tt-v">${r.weighted.toFixed(4)}</span></div>
+          `);
+        });
+        dot.addEventListener("mouseleave", hideTip);
+        svg.appendChild(dot);
+      });
+    });
+    el.appendChild(svg);
+  }
+
+  draw("chart-pos-uncond", "p", 0.05, 0.80);
+  draw("chart-pos-cond", "cond", 0.64, 0.78);
+
+  const leg = document.getElementById("legend-pos");
+  leg.innerHTML = items.map(({ r, col }) =>
+    `<span class="legend-item"><span class="swatch" style="background:${col}"></span>${r.short}${r.step ? ' (s' + r.step + ')' : ''} · W=${r.weighted.toFixed(3)}</span>`
+  ).join("");
+}
+
+document.querySelectorAll("#pos-preset-btns .btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#pos-preset-btns .btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderPosCharts(btn.dataset.preset);
+  };
+});
+
+// ================== 6. PARETO SCATTER + TWO ROUND + TV ==================
+function renderParetoAndTables() {
+  const el = document.getElementById("chart-pareto");
+  const W = 620, H = 360, M = { t: 22, r: 24, b: 44, l: 58 };
+  const pw = W - M.l - M.r, ph = H - M.t - M.b;
+  const xMin = 2.50, xMax = 3.65, yMin = 3200, yMax = 5150;
+  const xS = x => M.l + ((x - xMin) / (xMax - xMin)) * pw;
+  const yS = y => M.t + ph - ((y - yMin) / (yMax - yMin)) * ph;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;" });
+
+  for (const yt of [3400, 3800, 4200, 4600, 5000]) {
+    const yp = yS(yt);
+    svg.appendChild(svgEl("line", { x1: M.l, x2: W - M.r, y1: yp, y2: yp, stroke: "#1e2b47" }));
+    svg.appendChild(svgEl("text", { x: M.l - 8, y: yp + 4, fill: "#93a4c3", "font-size": 10.5, "text-anchor": "end" }, yt));
+  }
+  for (const xt of [2.6, 2.8, 3.0, 3.2, 3.4, 3.6]) {
+    const xp = xS(xt);
+    svg.appendChild(svgEl("line", { x1: xp, x2: xp, y1: M.t, y2: H - M.b, stroke: "#18233b" }));
+    svg.appendChild(svgEl("text", { x: xp, y: H - M.b + 16, fill: "#93a4c3", "font-size": 10.5, "text-anchor": "middle" }, xt.toFixed(1)));
+  }
+  svg.appendChild(svgEl("text", { x: M.l + pw / 2, y: H - 6, fill: "#93a4c3", "font-size": 11, "text-anchor": "middle" }, "四集加权平均接受长度 (tokens/round)"));
+
+  // Iso-latency lines: TPS = acc / (ms/1000)
+  for (const ms of [0.65, 0.75, 0.85]) {
+    const pts = [];
+    for (let x = xMin; x <= xMax; x += 0.05) {
+      const y = (x / ms) * 1000;
+      if (y >= yMin && y <= yMax) pts.push([xS(x), yS(y)]);
+    }
+    if (pts.length > 1) {
+      const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+      svg.appendChild(svgEl("path", { d, fill: "none", stroke: "#334155", "stroke-dasharray": "4 4" }));
+      const last = pts[pts.length - 1];
+      svg.appendChild(svgEl("text", { x: last[0] - 4, y: last[1] - 4, fill: "#64748b", "font-size": 9.5, "text-anchor": "end" }, `${ms}ms/轮`));
+    }
+  }
+
+  const grpCol = {
+    baseline: "#38bdf8",
+    residual_dmtp: "#34d399",
+    dmtp7: "#a78bfa",
+    dflash2: "#fbbf24",
+    dspark_mtp7: "#f472b6",
+  };
+  const keyLabels = new Set([
+    "原生 MTP|null",
+    "原生 MTP · 7 步|null",
+    "Inco DFlash2|null",
+    "Red Hat DSpark|null",
+    "DeepSpec DMTP · 1norm run1|4800",
+    "DeepSpec DMTP · 1norm hidden run1|4800",
+    "DeepSpec DFlash2 · sum1_sTV_dpace_run1|10400",
+    "DeepSpec DFlash2 · sum1_sTV_run1|14000",
+    "DeepSpec DMTP7|14000",
+  ]);
+
+  for (const r of DATA.qwen38) {
+    const cx = xS(r.weighted), cy = yS(r.tps);
+    const col = grpCol[r.group] || "#ccc";
+    const key = `${r.draft}|${r.step}`;
+    const isKey = keyLabels.has(key);
+    const dot = svgEl("circle", {
+      cx, cy, r: isKey ? 6 : 3.8, fill: col,
+      stroke: isKey ? "#fff" : "#0b1020", "stroke-width": isKey ? 1.5 : 1,
+      opacity: isKey ? 1 : 0.72, style: "cursor:pointer"
+    });
+    dot.addEventListener("mousemove", evt => {
+      showTip(evt, `
+        <div class="tt-title">${r.short}${r.step ? ' · s' + r.step : ''}</div>
+        <div class="tt-row"><span class="tt-k">四集加权接受长度</span><span class="tt-v">${r.weighted.toFixed(4)}</span></div>
+        <div class="tt-row"><span class="tt-k">四集合并吞吐</span><span class="tt-v">${r.tps.toFixed(0)} tok/s</span></div>
+        <div class="tt-row"><span class="tt-k">平均单轮耗时</span><span class="tt-v">${r.ms_per_round.toFixed(3)} ms/轮</span></div>
+        <div class="tt-row"><span class="tt-k">配置说明</span><span class="tt-v">${r.k} 步 · TP${r.tp}</span></div>
+      `);
+    });
+    dot.addEventListener("mouseleave", hideTip);
+    svg.appendChild(dot);
+
+    if (isKey) {
+      const shortLbl = r.draft === "DeepSpec DMTP · 1norm run1" ? "Res-DMTP 1norm s4800"
+        : r.draft === "DeepSpec DMTP · 1norm hidden run1" ? "Res-DMTP 1norm-h s4800"
+        : r.draft === "DeepSpec DFlash2 · sum1_sTV_dpace_run1" ? "DFlash2 dpace s10400"
+        : r.draft === "DeepSpec DFlash2 · sum1_sTV_run1" ? "DFlash2 sTV s14000"
+        : r.draft === "DeepSpec DMTP7" ? "DMTP7 s14000"
+        : r.draft === "Red Hat DSpark" ? "Red Hat DSpark (TP4)"
+        : r.short;
+      const dx = r.weighted > 3.45 ? -8 : 8;
+      const anchor = r.weighted > 3.45 ? "end" : "start";
+      const dy = r.draft === "DeepSpec DMTP · 1norm run1" ? 13 : (r.draft === "DeepSpec DFlash2 · sum1_sTV_run1" ? -8 : 4);
+      svg.appendChild(svgEl("text", { x: cx + dx, y: cy + dy, fill: "#e2e8f0", "font-size": 10, "font-weight": 600, "text-anchor": anchor }, shortLbl));
+    }
+  }
+  el.appendChild(svg);
+
+  document.getElementById("legend-pareto").innerHTML = [
+    ["#38bdf8", "公开/原生基线"],
+    ["#34d399", "Residual DMTP"],
+    ["#a78bfa", "DMTP7 系列"],
+    ["#fbbf24", "DFlash2 消融系列"],
+    ["#f472b6", "DSpark & MTP7 微调"],
+  ].map(([c, t]) => `<span class="legend-item"><span class="swatch-dot" style="background:${c}"></span>${t}</span>`).join("");
+
+  // Two-round table
+  const trByDraft = {};
+  for (const x of DATA.two_round) {
+    if (!trByDraft[x.draft]) trByDraft[x.draft] = {};
+    trByDraft[x.draft][x.dataset] = x;
+  }
+  document.getElementById("tbody-tworound").innerHTML = Object.entries(trByDraft).map(([d, m]) => {
+    const cell = ds => {
+      const v = m[ds];
+      if (!v) return "-";
+      const cls = v.delta_acc >= 0 ? "num-hi" : "num-lo";
+      return `${v.r1_acc.toFixed(3)}→${v.r2_acc.toFixed(3)} <span class="${cls}">(${v.delta_acc >= 0 ? '+' : ''}${v.delta_acc.toFixed(3)})</span>`;
+    };
+    return `<tr><td>${d}</td><td>${cell("AIME25")}</td><td>${cell("GPQA Diamond")}</td><td>${cell("GSM8K")}</td><td>${cell("MT-Bench")}</td></tr>`;
+  }).join("");
+
+  // TV anomaly table
+  const tvWarn = DATA.qwen38.filter(r => r.max_tv !== null && r.max_tv > 0.09).sort((a, b) => b.max_tv - a.max_tv);
+  document.getElementById("tbody-tv").innerHTML = tvWarn.map(r => `
+    <tr>
+      <td>${r.short}</td>
+      <td>${r.step}</td>
+      <td class="${r.max_tv > 0.25 ? 'num-lo' : ''}"><b>${r.max_tv.toFixed(4)}</b></td>
+      <td>${r.cond_tv !== null ? r.cond_tv.toFixed(4) : '≤0.03'}</td>
+      <td style="text-align:left;color:var(--muted);">Top-16 截断边界 15/16 漂移</td>
+    </tr>
+  `).join("");
+}
+
+// ================== 7. CROSS-MODEL CHART ==================
+function renderCrossModel() {
+  const el = document.getElementById("chart-cross");
+  const rows = [
+    ...DATA.others.filter(r => r.k >= 5 || r.draft.includes("3 层") || r.model === "Qwen3.5-9B"),
+    DATA.qwen38.find(r => r.draft === "Inco DFlash2"),
+    DATA.qwen38.find(r => r.draft === "原生 MTP · 7 步"),
+    DATA.qwen38.find(r => r.draft === "DeepSpec DMTP · 1norm run1" && r.step === 4800),
+    DATA.qwen38.find(r => r.draft === "DeepSpec DMTP7" && r.step === 14000),
+    DATA.qwen38.find(r => r.draft === "DeepSpec DFlash2 · sum1_sTV_run1" && r.step === 12000),
+  ].filter(Boolean).sort((a, b) => b.weighted - a.weighted);
+
+  const W = 1140, H = 370, M = { t: 16, r: 72, b: 30, l: 330 };
+  const pw = W - M.l - M.r, ph = H - M.t - M.b;
+  const bh = ph / rows.length;
+  const xS = v => M.l + (v / 3.9) * pw;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;min-width:740px;" });
+
+  for (const xt of [0, 1, 2, 2.5, 3.0, 3.5]) {
+    const xp = xS(xt);
+    svg.appendChild(svgEl("line", { x1: xp, x2: xp, y1: M.t, y2: H - M.b, stroke: "#1e2b47" }));
+    svg.appendChild(svgEl("text", { x: xp, y: H - M.b + 15, fill: "#93a4c3", "font-size": 10.5, "text-anchor": "middle" }, xt.toFixed(1)));
+  }
+
+  rows.forEach((r, i) => {
+    const y = M.t + i * bh + 3;
+    const h = bh - 6;
+    const isQ38 = r.model === "Qwen3.8-27B";
+    const isRes = r.draft && r.draft.startsWith("DeepSpec DMTP ·");
+    const col = isRes ? "#34d399" : (isQ38 ? "#38bdf8" : "#64748b");
+    const lbl = `${r.model} · ${r.short || r.draft}${r.step ? ' (s' + r.step + ')' : ''} [${r.k}步]`;
+    svg.appendChild(svgEl("text", {
+      x: M.l - 8, y: y + h / 2 + 4,
+      fill: isRes ? "#6ee7b7" : (isQ38 ? "#e2e8f0" : "#93a4c3"),
+      "font-size": 11, "font-weight": isQ38 ? 600 : 400, "text-anchor": "end"
+    }, lbl));
+    const rect = svgEl("rect", { x: M.l, y, width: xS(r.weighted) - M.l, height: h, fill: col, rx: 3, opacity: isQ38 ? 0.95 : 0.65, style: "cursor:pointer" });
+    rect.addEventListener("mousemove", evt => {
+      showTip(evt, `
+        <div class="tt-title">${lbl}</div>
+        <div class="tt-row"><span class="tt-k">四集加权 / 均值</span><span class="tt-v">${r.weighted.toFixed(4)} / ${r.mean.toFixed(4)}</span></div>
+        <div class="tt-row"><span class="tt-k">AIME / GPQA / GSM / MTB</span><span class="tt-v">${r.AIME25.toFixed(2)} / ${r.GPQA.toFixed(2)} / ${r.GSM8K.toFixed(2)} / ${r.MTBench.toFixed(2)}</span></div>
+        <div class="tt-row"><span class="tt-k">四集合并吞吐</span><span class="tt-v">${r.tps.toFixed(0)} tok/s</span></div>
+      `);
+    });
+    rect.addEventListener("mouseleave", hideTip);
+    svg.appendChild(rect);
+    svg.appendChild(svgEl("text", { x: xS(r.weighted) + 6, y: y + h / 2 + 4, fill: "#fff", "font-size": 11, "font-weight": 600 }, `${r.weighted.toFixed(4)} (${r.tps.toFixed(0)} tok/s)`));
+  });
+  el.appendChild(svg);
+}
+
+// ================== 8. FULL SORTABLE / FILTERABLE TABLE ==================
+let tableFilter = "q38_all";
+let sortCol = "weighted";
+let sortAsc = false;
+
+function renderTable() {
+  const q = document.getElementById("table-search").value.trim().toLowerCase();
+  let rows = tableFilter === "others"
+    ? [...DATA.others]
+    : (tableFilter === "q38_all" ? [...DATA.qwen38] : DATA.qwen38.filter(r => r.group === tableFilter));
+
+  if (q) {
+    rows = rows.filter(r =>
+      (r.model + " " + r.draft + " " + (r.step ?? "") + " " + (r.note ?? "")).toLowerCase().includes(q)
+    );
+  }
+
+  const getVal = (r, c) => {
+    if (c === "p1") return r.p[0] ?? -1;
+    if (c === "p7") return r.p[6] ?? -1;
+    if (c === "step") return r.step ?? -1;
+    if (c === "scores") return r.scores.GPQA ?? 0;
+    return r[c] ?? "";
+  };
+
+  rows.sort((a, b) => {
+    const va = getVal(a, sortCol), vb = getVal(b, sortCol);
+    if (typeof va === "number" && typeof vb === "number") return sortAsc ? va - vb : vb - va;
+    return sortAsc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+  });
+
+  const tagCls = g => ({
+    residual_dmtp: "res", baseline: "base", dmtp7: "dmtp7", dflash2: "dflash2"
+  }[g] || "other");
+
+  document.getElementById("tbody-all").innerHTML = rows.map(r => {
+    const p7 = r.p[6] !== undefined ? r.p[6].toFixed(3) : "-";
+    const sc = `${r.scores.AIME25 ?? '-'} / ${r.scores.GPQA ?? '-'} / ${r.scores.GSM8K ?? '-'} / ${r.scores.MTBench ? r.scores.MTBench.toFixed(2) : '-'}`;
+    return `<tr>
+      <td>${r.model}</td>
+      <td>${r.group ? `<span class="tag ${tagCls(r.group)}">${r.draft}</span>` : r.draft}</td>
+      <td>${r.step ?? '-'}</td>
+      <td>${r.k}${r.tp !== 8 ? ' (TP' + r.tp + ')' : ''}</td>
+      <td class="${r.weighted >= 3.35 ? 'num-hi' : ''}"><b>${r.weighted.toFixed(4)}</b></td>
+      <td>${r.mean.toFixed(4)}</td>
+      <td>${r.AIME25.toFixed(3)}</td>
+      <td class="${r.GPQA >= 3.10 ? 'num-hi' : ''}">${r.GPQA.toFixed(3)}</td>
+      <td class="${r.GSM8K >= 4.60 ? 'num-hi' : ''}">${r.GSM8K.toFixed(3)}</td>
+      <td>${r.MTBench.toFixed(3)}</td>
+      <td>${r.think.toFixed(3)}</td>
+      <td>${r.answer.toFixed(3)}</td>
+      <td>${r.p[0].toFixed(3)}</td>
+      <td>${p7}</td>
+      <td>${r.tps.toFixed(0)}</td>
+      <td style="color:var(--muted);">${sc}</td>
+    </tr>`;
+  }).join("");
+}
+
+document.querySelectorAll("#table-filter-btns .btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#table-filter-btns .btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    tableFilter = btn.dataset.filter;
+    renderTable();
+  };
+});
+document.getElementById("table-search").oninput = renderTable;
+document.querySelectorAll("#main-table th").forEach(th => {
+  th.onclick = () => {
+    const c = th.dataset.col;
+    if (sortCol === c) sortAsc = !sortAsc; else { sortCol = c; sortAsc = false; }
+    document.querySelectorAll("#main-table th").forEach(x => x.textContent = x.textContent.replace(/ [▲▼]$/, ""));
+    th.textContent += sortAsc ? " ▲" : " ▼";
+    renderTable();
+  };
+});
+
+// Initial render
+renderScaling();
+renderDecomp();
+renderLengthAnalysis();
+renderAblationMiniCharts();
+renderPosCharts("top");
+renderParetoAndTables();
+renderCrossModel();
+renderTable();
+</script>
+</body>
+</html>
