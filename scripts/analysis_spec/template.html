@@ -392,6 +392,7 @@
     <a href="#sec-scaling">训练步数演化曲线</a>
     <a href="#sec-residual">突破：Residual DMTP</a>
     <a href="#sec-length">根因：4K长度与遗忘</a>
+    <a href="#sec-diag4k">4K/8K分段实测</a>
     <a href="#sec-ablations">损失/架构/布局消融</a>
     <a href="#sec-pos">分位置接受率与保留率</a>
     <a href="#sec-tps">吞吐帕累托与精度/对齐</a>
@@ -438,8 +439,8 @@
         <p>用冻结的原生 MTP 预测第 1 位（<code>T1</code>），5 层并行残差块以 <code>(Anchor, T1)</code> 双锚点条件预测 <code>T2..T7</code>。<strong>仅 2,800 步（~1 epoch）即达 3.3071</strong>，直接击败所有训练 12,000–14,000 步的从零 5 层模型（最高 3.2854），收敛快 <strong>5 倍</strong>；<strong>4,800 步即达 3.3876</strong>（<code>1norm</code>），以 7 步超越公开 8 步 Red Hat DSpark（3.3686），吞吐达 <strong>4,364–4,405 tok/s</strong>。其核心机制是将 <code>p1</code> 锁死在 <strong>0.759</strong>（追平 Inco 0.761），并通过级联乘法大幅抬升 <code>p2..p7</code>。</p>
       </div>
       <div class="finding" style="--f-color: var(--red);">
-        <h3>2. 与 Inco DFlash2 的差距根源：4K 训练截断 + Full Attention 长外推短板</h3>
-        <p>所有 DeepSpec 消融均使用 <code>4k/train.jsonl</code>（max=4,096，中位数仅 602 tok，滤除了 40.6 万条长 thinking 样本）且为 <strong>Full Attention</strong>。在 <strong>GSM8K（均长 397 tok）</strong> 上，DeepSpec 多个模型已达 <strong>4.65–4.71</strong>，全面反超 Inco（4.57）与原生 MTP 7 步（4.24）！差距全部集中在 <strong>GPQA（均长 11.3K，占总轮数 66.1%）</strong> 与 <strong>AIME25（均长 14.9K）</strong>。<code>DeepSpec MTP7</code> 微调原生 MTP 给出因果铁证：步数 800→5800，GSM8K 暴涨 <strong>+0.42</strong>，而 GPQA/AIME 暴跌 <strong>-0.43/-0.40</strong>！</p>
+        <h3>2. 4K/8K 分段实测锁定根因：GPQA 主因是「域内高难分布失配 (H2)」，MTP7 主因是「>4K 外推崩溃 (H1)」</h3>
+        <p>所有 DeepSpec 在短序列 <strong>GSM8K（均长 397 tok）</strong> 上已达 <strong>4.65–4.71</strong>，全面反超 Inco（4.57）。经 <strong>6 模型 × 总长 ≤4K / ≤8K 实测</strong> 发现：在 <strong>GPQA</strong> 上，哪怕严格限制在总长 <strong>≤4,096（零外推）</strong>，<code>DFlash2 s14000</code>（3.073）与 <code>DMTP7 s14000</code>（3.044）就已落后 <code>Inco</code>（3.447）达 <strong>-0.375 ~ -0.404</strong>（占全长差距 <strong>90%–100%</strong>），证明 <code>4k/train.jsonl</code> 滤除 40.6 万条长思考样本后导致的<strong>高难 STEM 推理分布稀缺（H2）</strong>才是 GPQA 主瓶颈！唯独微调 1 层原生 MTP 的 <code>DeepSpec MTP7</code> 真正栽在 <strong>>4K 外推崩溃（H1）</strong>：AIME25 <code>[0–4K]</code> 反超原生 MTP <strong>+0.11</strong>，过 4K 后断崖暴跌 <strong>-0.42</strong>。</p>
       </div>
       <div class="finding" style="--f-color: var(--amber);">
         <h3>3. DFlash2 损失消融：Selector TV 必开，1:1 比例最优，dpace 拉高深层</h3>
@@ -543,10 +544,67 @@
         </table>
       </div>
       <div class="callout danger">
-        <b>关键机制总结：</b>
-        1) <code>4k/train.jsonl</code> 将总长度卡死在 4,096 token，直接丢弃了 40.6 万条长 thinking 轨迹（剩余 thinking 样本均值仅 889 tok），而 GPQA Diamond 均长 <b>11,347 tok</b>、AIME25 均长 <b>14,886 tok</b>，且 GPQA 一家就占四集加权分母的 <b>66.1%</b>！
-        2) 对比架构细节：公开 <b>Inco DFlash2</b> 的 5 层草稿全部采用 <code>sliding_attention (window=2048)</code>，天然具备任意长度外推不变性；而所有 DeepSpec 5 层草稿均配置为 <code>full_attention</code>，在 4K 长度上训练后直接外推到 12K–32K 思考链时，注意力分布与 RoPE 位置必然发生偏移。
-        3) 在格式规律、长度在 4K 以内的 <b>GSM8K 思考/回答</b> 与 <b>AIME25 回答段（均长 1,262 tok）</b>，DeepSpec 早已全面超越 Inco（AIME 回答 5.84–5.99 vs Inco 5.37；GSM8K 回答 6.32–6.42 vs Inco 6.02）——证明<b>模型架构与损失函数本身没有问题，瓶颈就是训练长度分布与长上下文注意力外推！</b>
+        <b>阶段对比与 4K 数据分布：</b>
+        1) <code>4k/train.jsonl</code> 将总长度卡死在 4,096 token，直接丢弃了 40.6 万条长 thinking 轨迹（剩余 thinking 样本均值仅 889 tok，且混入 31% non-thinking），而 GPQA Diamond 均长 <b>11,347 tok</b>（占四集加权 <b>66.1%</b>）、AIME25 均长 <b>14,886 tok</b>。
+        2) 在格式规律、长度在 4K 以内的 <b>GSM8K 思考/回答</b> 与 <b>AIME25 回答段（均长 1,262 tok）</b>，DeepSpec 早已全面超越 Inco（AIME 回答 5.84–5.99 vs Inco 5.37；GSM8K 回答 6.32–6.42 vs Inco 6.02）。
+        3) 为进一步区分「>4K 长度外推退化（H1）」与「≤4K 域内高难分布失配（H2）」，我们在下方补充了 6 模型严格总长 ≤4K / ≤8K 的对照实测。
+      </div>
+    </div>
+  </section>
+
+  <!-- 4b. 4K / 8K / 32K Length-Bucket Diagnostic -->
+  <section id="sec-diag4k">
+    <h2 class="section-title">四·补充实测：总长 ≤4K / ≤8K / Full 32K 分段诊断（H1 vs H2 因果拆解） <span class="badge green">6 模型实测纠偏</span></h2>
+    <div class="card">
+      <div class="controls">
+        <span style="font-size:13px;color:var(--muted);">诊断数据集（思考阶段）：</span>
+        <div class="btn-group" id="diag-ds-btns">
+          <button class="btn active" data-ds="gpqa">GPQA Diamond (198题 · 66%权重)</button>
+          <button class="btn" data-ds="aime25">AIME25 (30题 · 竞赛数学)</button>
+        </div>
+        <span style="font-size:12px;color:var(--muted);margin-left:auto;">独立实测目录：<code>scripts/output/diag-len-qwen38/</code> · 严格总长 <code>prompt + think ≤ 4096 / 8192</code></span>
+      </div>
+      <div class="grid-2">
+        <div>
+          <h4 style="margin:0 0 6px;font-size:14px;color:#cbd5e1;">左图：三段边际接受长度演化 <code>[0–4K] → (4K–8K] → (8K–32K]</code></h4>
+          <div class="chart-wrap" id="chart-diag-seg"></div>
+        </div>
+        <div>
+          <h4 style="margin:0 0 6px;font-size:14px;color:#cbd5e1;">右图：相对 <code>Inco DFlash2</code> 差距对比（<code>≤4K</code> vs <code>≤8K</code> vs <code>Full 32K</code>）</h4>
+          <div class="chart-wrap" id="chart-diag-gap"></div>
+        </div>
+      </div>
+      <div class="legend" id="legend-diag"></div>
+
+      <div class="table-wrap" style="max-height:360px;margin-top:14px;">
+        <table class="compact-table">
+          <thead>
+            <tr>
+              <th>诊断模型</th>
+              <th>累计 ≤4K</th>
+              <th>累计 ≤8K</th>
+              <th>Full 32K</th>
+              <th>边际 [0–4K]</th>
+              <th>边际 (4K–8K]</th>
+              <th>边际 (8K–32K]</th>
+              <th>Gap(4K→32K)</th>
+              <th>p1 (4K / 4-8K)</th>
+              <th>c2 (4K / 4-8K)</th>
+              <th>c7 (4K / 4-8K)</th>
+            </tr>
+          </thead>
+          <tbody id="tbody-diag"></tbody>
+        </table>
+      </div>
+
+      <div class="callout warn" style="margin-top:12px;">
+        <b>实测四大颠覆性发现（避免走弯路的关键证据）：</b>
+        <ul style="margin:6px 0 0 18px;padding:0;font-size:13px;">
+          <li><b>1) GPQA 上 90%–100% 差距在 ≤4K 域内即已存在（H2 是主因！）：</b>即便零长度外推（总长 ≤4K），<code>DFlash2 s14000 (3.073)</code> 和 <code>DMTP7 s14000 (3.044)</code> 就已落后 <code>Inco (3.447)</code> 达 <b>-0.375 / -0.404</b>（p1 域内就差 4.2–5.5pp，c2–c7 每步差 2.5–4.9pp）；放开到 32K 后差距几乎未扩大（<code>-0.391 / -0.333</code>）。说明<b>单纯把草稿改成 Sliding Window 对 GPQA 收益有限，核心瓶颈是训练数据配方（缺高难 STEM 长思考轨迹、31% non-thinking 稀释、1B token 重复 5 epoch 过拟合）</b>！</li>
+          <li><b>2) 唯独 <code>DeepSpec MTP7 (s6400)</code> 真正栽在 >4K 外推崩溃（H1）：</b>在 AIME25 <code>[0–4K]</code> 内它反超原生 MTP 7 步 <b>+0.111</b>（3.573 vs 3.462），一过 4K 进入 <code>(4K–8K]</code> 立刻断崖暴跌 <b>-0.417</b>（→3.155），GPQA 也断崖暴跌 <b>-0.275</b>（3.166→2.891）；微调 1 层 FullAttn 原生 MTP 洗坏了长上下文泛化。</li>
+          <li><b>3) <code>Res-DMTP 1norm-hidden (s6000)</code> 表现惊艳：</b>AIME25 <code>[0–4K]</code> 达 <b>3.488</b>（超原生 MTP 3.462），<code>(4K–8K]</code> 更飙至 <b>3.738</b>（反超原生 MTP <b>+0.318</b>，仅差 Inco 0.101）；GPQA 上 <code>p1</code> 在 0–4K / 4K–8K / 32K 全程稳在 <b>0.741 → 0.743 → 0.748</b> 零衰减，且 <code>≤4K=3.214 / ≤8K=3.176</code> 较 s4800 明显继续抬升。</li>
+          <li><b>4) FullAttn 长上下文反超 SWA：</b>在 GPQA 超长段 <code>(8K–32K]</code>，长上下文预训练的 <code>原生 MTP 7 步 (FullAttn, 3.340)</code> 反超 <code>Inco DFlash2 (SWA w=2048, 3.249)</code> <b>+0.092</b>，证明只要见过长上下文，Full Attention 对超长思考链回溯更有优势。</li>
+        </ul>
       </div>
     </div>
   </section>
@@ -676,19 +734,19 @@
     <h2 class="section-title">九、下一步实验优先级建议 <span class="badge green">基于数据的行动清单</span></h2>
     <div class="roadmap">
       <div class="road-item">
-        <span class="badge green">P0 · 立即执行（零训练成本）</span>
-        <h4>1. 补测 Residual DMTP 已有更高步数检查点</h4>
-        <p>目前 <code>Residual DMTP</code> 只测到 4,800 步（3.3876），仍处于高斜率上升期；而磁盘上已有 <code>run1/step_10000</code>、<code>1norm/step_6000</code>、<code>1norm_hidden/step_5600</code>。立即补测现有更高步数并继续训练 <code>1norm</code> 至 10K–12K 步，预计单靠步数收敛即可达到 <b>3.46–3.52</b>，逼近原生 MTP 7 步。</p>
+        <span class="badge red">P0 · 最核心（4K 实测锁定 H2 主瓶颈）</span>
+        <h4>1. 升级训练数据配方，补齐高难 STEM 长思考分布</h4>
+        <p>4K/8K 分段实测已证明：GPQA 上 90%–100% 差距（-0.375）在 ≤4K 域内即已存在。核心原因是 4K 过滤丢弃了 40.6 万条长思考样本、混入 31% non-thinking 且仅 ~1B token 刷 5 epoch 过拟合。建议优先把被滤除的长 thinking 样本及高难 STEM/竞赛数学轨迹加回训练（即便截断/分窗到 4K–8K 也能直接抬升域内拟合），并核查蒸馏损失温度/KL 配方。</p>
       </div>
       <div class="road-item">
-        <span class="badge red">P0 · 突破天花板核心实验</span>
-        <h4>2. 解决 4K 训练截断 + 测试 Sliding Window (w=2048)</h4>
-        <p>现有全部 DeepSpec 消融都受困于 4K 数据上限 + Full Attention 外推（GPQA 均长 11.3K 占 66% 权重）。建议：① 混入已生成的 8K/128K 长 thinking 样本（或将 <code>max_tokens</code> 扩至 16K–32K）；② 在 Residual DMTP / DFlash2 上对比 <code>sliding_attention (window=2048)</code>（同 Inco），既消除长上下文注意力偏移，又能显著降低长序列草稿延迟、提升吞吐。</p>
+        <span class="badge green">P0 · 立即可得收益（零额外研发）</span>
+        <h4>2. 正式补测 Residual DMTP 更高步数并推训至 10K–12K</h4>
+        <p>实测 <code>1norm_hidden/step_6000</code> 在 AIME25 <code>(4K–8K]</code> 已飙至 <b>3.738</b>（超原生 MTP +0.318），GPQA <code>≤4K=3.214</code> 较 s4800 仍在爬升；磁盘另有 <code>run1/step_10000</code>、<code>1norm/step_6000</code> 与新训练的 <code>1norm_hidden_sandwich/step_2800</code>。尽快补测并推训至 10K–12K 步。</p>
       </div>
       <div class="road-item">
-        <span class="badge amber">P1 · 强强正交组合</span>
-        <h4>3. 叠加四项已验证正交增益</h4>
-        <p>本次消融独立验证了四项正增益且尚未合体：<b>① Residual DMTP 冻结原生 MTP</b>（+0.15~0.20）+ <b>② slot_input_norm (1norm)</b>（+0.036）+ <b>③ DMTP7 SlotConv k=3,g=64</b>（+0.04 优于 DFlash2 conv）+ <b>④ dpace 动态位置权重</b>（拉高深层 c4..c7）。将其合体并配 <code>hidden</code> 布局，有望一举超越 Inco DFlash2（3.559）。</p>
+        <span class="badge amber">P1 · 强强正交组合 + 长度/窗口权衡</span>
+        <h4>3. 合体四项正增益，合理定位 SWA 与长上下文</h4>
+        <p>叠加 <b>① Residual DMTP（冻结原生 MTP 锁死 p1）</b> + <b>② 1norm</b> + <b>③ DMTP7 SlotConv(k=3,g=64)</b> + <b>④ dpace 动态位置权重</b>，重点收窄 c2–c7 上与 Inco 剩余的 ~3pp 差距。同时结合数据扩长（8K–16K FullAttn 保留超长链回溯优势）或对比 <code>SWA(w=2048)</code>（主要收益在吞吐与 AIME 长尾稳定性）。</p>
       </div>
       <div class="road-item">
         <span class="badge">P1 · 工程稳健性</span>
@@ -1660,10 +1718,166 @@ document.querySelectorAll("#main-table th").forEach(th => {
   };
 });
 
+// ================== 9. 4K / 8K / 32K LENGTH-BUCKET DIAGNOSTIC ==================
+let currentDiagDs = "gpqa";
+
+function renderDiag4k() {
+  const rows = DATA.diag_len || [];
+  if (!rows.length) return;
+  const ds = currentDiagDs;
+  const inco = rows.find(r => r.scene === "inco-dflash2").datasets[ds];
+
+  // Left chart: 3-interval marginal acceptance length [0-4K] -> (4K-8K] -> (8K-32K]
+  const c1 = document.getElementById("chart-diag-seg");
+  c1.innerHTML = "";
+  const W = 560, H = 295, M = { t: 20, r: 26, b: 42, l: 48 };
+  const pw = W - M.l - M.r, ph = H - M.t - M.b;
+  const allVals = rows.flatMap(r => {
+    const d = r.datasets[ds];
+    return [d.seg0_4k, d.seg4k_8k, d.seg8k_32k];
+  });
+  let yMin = Math.floor((Math.min(...allVals) - 0.08) * 10) / 10;
+  let yMax = Math.ceil((Math.max(...allVals) + 0.08) * 10) / 10;
+  const xS = i => M.l + (i / 2) * pw;
+  const yS = v => M.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+  const svg1 = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;" });
+
+  for (let i = 0; i <= 5; i++) {
+    const yv = yMin + (i / 5) * (yMax - yMin);
+    const yp = yS(yv);
+    svg1.appendChild(svgEl("line", { x1: M.l, x2: W - M.r, y1: yp, y2: yp, stroke: "#1e2b47" }));
+    svg1.appendChild(svgEl("text", { x: M.l - 7, y: yp + 4, fill: "#93a4c3", "font-size": 10.5, "text-anchor": "end" }, yv.toFixed(2)));
+  }
+  const segLabels = ["[0, 4K] 严格域内", "(4K, 8K] 轻度外推", "(8K, 32K] 超长思考"];
+  segLabels.forEach((lbl, i) => {
+    const xp = xS(i);
+    svg1.appendChild(svgEl("line", { x1: xp, x2: xp, y1: M.t, y2: H - M.b, stroke: "#18233b", "stroke-dasharray": "3 3" }));
+    svg1.appendChild(svgEl("text", { x: xp, y: H - M.b + 18, fill: "#cbd5e1", "font-size": 11, "font-weight": 600, "text-anchor": "middle" }, lbl));
+  });
+
+  rows.forEach(r => {
+    const d = r.datasets[ds];
+    const pts = [d.seg0_4k, d.seg4k_8k, d.seg8k_32k];
+    const isHi = r.scene === "dmtp-1norm-hidden-s6000" || r.scene === "inco-dflash2";
+    const pathD = pts.map((v, i) => `${i === 0 ? "M" : "L"}${xS(i).toFixed(1)},${yS(v).toFixed(1)}`).join(" ");
+    svg1.appendChild(svgEl("path", {
+      d: pathD, fill: "none", stroke: r.color,
+      "stroke-width": isHi ? 3.0 : 2.1,
+      "stroke-dasharray": r.scene === "deepspec-mtp7-s6400" ? "5 3" : ""
+    }));
+    pts.forEach((v, i) => {
+      const dot = svgEl("circle", { cx: xS(i), cy: yS(v), r: isHi ? 5 : 4, fill: r.color, stroke: "#0b1020", "stroke-width": 1.2, style: "cursor:pointer" });
+      dot.addEventListener("mousemove", evt => {
+        showTip(evt, `
+          <div class="tt-title">${r.label} · ${segLabels[i]}</div>
+          <div class="tt-row"><span class="tt-k">本段边际接受长度</span><span class="tt-v">${v.toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">累计 ≤4K / ≤8K / 32K</span><span class="tt-v">${d.cum4k.toFixed(3)} / ${d.cum8k.toFixed(3)} / ${d.cum32k.toFixed(3)}</span></div>
+          ${r.ref_note ? `<div style="margin-top:4px;font-size:11px;color:#fbbf24;">注：${r.ref_note}</div>` : ""}
+        `);
+      });
+      dot.addEventListener("mouseleave", hideTip);
+      svg1.appendChild(dot);
+    });
+  });
+  c1.appendChild(svg1);
+
+  // Right chart: Gap vs Inco DFlash2 at <=4K, <=8K, Full 32K
+  const c2 = document.getElementById("chart-diag-gap");
+  c2.innerHTML = "";
+  const svg2 = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, style: "width:100%;height:auto;" });
+  const compRows = rows.filter(r => r.scene !== "inco-dflash2");
+  const gapsAll = compRows.flatMap(r => {
+    const d = r.datasets[ds];
+    return [d.cum4k - inco.cum4k, d.cum8k - inco.cum8k, d.cum32k - inco.cum32k];
+  });
+  const gMin = Math.min(-0.45, Math.floor((Math.min(...gapsAll) - 0.05) * 10) / 10);
+  const gMax = Math.max(0.08, Math.ceil((Math.max(...gapsAll) + 0.05) * 10) / 10);
+  const yG = v => M.t + ph - ((v - gMin) / (gMax - gMin)) * ph;
+
+  for (let yv = Math.ceil(gMin * 10) / 10; yv <= gMax + 1e-6; yv += 0.1) {
+    const yp = yG(yv);
+    const isZero = Math.abs(yv) < 1e-6;
+    svg2.appendChild(svgEl("line", {
+      x1: M.l, x2: W - M.r, y1: yp, y2: yp,
+      stroke: isZero ? "#38bdf8" : "#1e2b47",
+      "stroke-width": isZero ? 1.5 : 1,
+      "stroke-dasharray": isZero ? "5 3" : ""
+    }));
+    svg2.appendChild(svgEl("text", { x: M.l - 7, y: yp + 4, fill: isZero ? "#38bdf8" : "#93a4c3", "font-size": 10.5, "text-anchor": "end" }, (yv > 0 ? "+" : "") + yv.toFixed(1)));
+  }
+
+  const tiers = [
+    { key: "cum4k", label: "总长 ≤4K (域内)" },
+    { key: "cum8k", label: "总长 ≤8K" },
+    { key: "cum32k", label: "Full 32K (全长)" },
+  ];
+  const gw = pw / tiers.length;
+  const bw = (gw - 20) / compRows.length;
+  tiers.forEach((t, ti) => {
+    const gx = M.l + ti * gw + 10;
+    svg2.appendChild(svgEl("text", { x: gx + (gw - 20) / 2, y: H - M.b + 18, fill: "#cbd5e1", "font-size": 11, "font-weight": 600, "text-anchor": "middle" }, t.label));
+    compRows.forEach((r, ri) => {
+      const val = r.datasets[ds][t.key] - inco[t.key];
+      const y0 = yG(0), yv = yG(val);
+      const rect = svgEl("rect", {
+        x: gx + ri * bw + 1, y: Math.min(y0, yv), width: bw - 2, height: Math.max(2, Math.abs(yv - y0)),
+        fill: r.color, rx: 2, style: "cursor:pointer"
+      });
+      rect.addEventListener("mousemove", evt => {
+        showTip(evt, `
+          <div class="tt-title">${r.label} · ${t.label}</div>
+          <div class="tt-row"><span class="tt-k">本模型</span><span class="tt-v">${r.datasets[ds][t.key].toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">Inco DFlash2</span><span class="tt-v">${inco[t.key].toFixed(4)}</span></div>
+          <div class="tt-row"><span class="tt-k">相对差距 Δ</span><span class="tt-v" style="color:${val >= 0 ? '#34d399' : '#f87171'}">${val >= 0 ? '+' : ''}${val.toFixed(4)}</span></div>
+        `);
+      });
+      rect.addEventListener("mouseleave", hideTip);
+      svg2.appendChild(rect);
+    });
+  });
+  c2.appendChild(svg2);
+
+  // Legend
+  document.getElementById("legend-diag").innerHTML = rows.map(r =>
+    `<span class="legend-item"><span class="swatch" style="background:${r.color}"></span>${r.label}${r.ref_note ? ` <span style="color:#93a4c3">(${r.ref_note})</span>` : ""}</span>`
+  ).join("");
+
+  // Table
+  document.getElementById("tbody-diag").innerHTML = rows.map(r => {
+    const d = r.datasets[ds];
+    const g4 = d.cum4k - inco.cum4k;
+    const g32 = d.cum32k - inco.cum32k;
+    const fmtG = v => v === 0 ? "0.000" : `<span class="${v >= 0 ? 'num-hi' : 'num-lo'}">${v >= 0 ? '+' : ''}${v.toFixed(3)}</span>`;
+    return `<tr style="${r.scene === 'dmtp-1norm-hidden-s6000' ? 'background:rgba(52,211,153,0.08);' : ''}">
+      <td><span class="swatch-dot" style="background:${r.color};margin-right:6px;"></span>${r.label}${r.ref_note ? ` <span style="font-size:11px;color:var(--muted);">*</span>` : ""}</td>
+      <td><b>${d.cum4k.toFixed(4)}</b></td>
+      <td>${d.cum8k.toFixed(4)}</td>
+      <td>${d.cum32k.toFixed(4)}</td>
+      <td>${d.seg0_4k.toFixed(4)}</td>
+      <td class="${d.seg4k_8k >= 3.25 ? 'num-hi' : ''}">${d.seg4k_8k.toFixed(4)}</td>
+      <td>${d.seg8k_32k.toFixed(4)}</td>
+      <td>${fmtG(g4)} → ${fmtG(g32)}</td>
+      <td>${d.p4[0].toFixed(3)} / ${d.p48[0].toFixed(3)}</td>
+      <td>${d.c4[1].toFixed(3)} / ${d.c48[1].toFixed(3)}</td>
+      <td>${d.c4[6].toFixed(3)} / ${d.c48[6].toFixed(3)}</td>
+    </tr>`;
+  }).join("");
+}
+
+document.querySelectorAll("#diag-ds-btns .btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#diag-ds-btns .btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentDiagDs = btn.dataset.ds;
+    renderDiag4k();
+  };
+});
+
 // Initial render
 renderScaling();
 renderDecomp();
 renderLengthAnalysis();
+renderDiag4k();
 renderAblationMiniCharts();
 renderPosCharts("top");
 renderParetoAndTables();

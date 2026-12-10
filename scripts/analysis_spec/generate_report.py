@@ -13,6 +13,7 @@ from pathlib import Path
 import regex as re
 
 EXCEL_PATH = Path("scripts/output/spec_decode_top_p0.8_top_k100_两轮对比.xlsx")
+DIAG_DIR = Path("scripts/output/diag-len-qwen38")
 OUT_DIR = Path("scripts/analysis_spec")
 TEMPLATE_HTML = OUT_DIR / "template.html"
 OUT_HTML = OUT_DIR / "qwen38_ablation_analysis.html"
@@ -220,7 +221,7 @@ def extract_dataset():
         }
 
     pos_cnt = defaultdict(lambda: defaultdict(lambda: {"drafts": 0, "pos": [0] * 8}))
-    pos_ds = defaultdict(lambda: defaultdict(lambda: {"drafts": 0, "pos": [0] * 8}))
+    pos_thk_ds = defaultdict(lambda: defaultdict(lambda: {"drafts": 0, "pos": [0] * 8}))
     for row in sheets["分步接受数"][3:]:
         row += [""] * (18 - len(row))
         ds, model, draft, step, k, tp, dtp, phase, drafts, avg_len = row[:10]
@@ -230,8 +231,8 @@ def extract_dataset():
         for i in range(8):
             if row[10 + i] != "":
                 d["pos"][i] += int(float(row[10 + i]))
-        if phase == "全程":
-            dd = pos_ds[key][ds]
+        if phase == "思考":
+            dd = pos_thk_ds[key][ds]
             dd["drafts"] += int(float(drafts or 0))
             for i in range(8):
                 if row[10 + i] != "":
@@ -272,6 +273,7 @@ def extract_dataset():
         phase_ds[key][ds][phase] = {
             "avg_len": round(float(avg_len), 4),
             "drafts": int(float(drafts or 0)),
+            "accepted": int(float(acc or 0)),
             "tokens": int(float(out_tok or 0)),
             "tps": round(float(tps), 1),
         }
@@ -383,11 +385,126 @@ def extract_dataset():
         else:
             other_records.append(rec)
 
+    diag_len = extract_len_diag(phase_ds, pos_thk_ds)
+
     return {
         "qwen38": qwen38_records,
         "others": other_records,
         "two_round": two_round,
+        "diag_len": diag_len,
     }
+
+
+def extract_len_diag(phase_ds: dict, pos_thk_ds: dict) -> list[dict]:
+    """Load 4K/8K diagnostic runs and merge with 32K thinking baselines."""
+    if not DIAG_DIR.is_dir():
+        return []
+    specs = [
+        (
+            "inco-dflash2",
+            "Inco DFlash2 (SWA w=2048)",
+            "#38bdf8",
+            ("Qwen3.8-27B", "Inco DFlash2", None),
+            "",
+        ),
+        (
+            "native-mtp7",
+            "原生 MTP · 7 步 (FullAttn)",
+            "#60a5fa",
+            ("Qwen3.8-27B", "原生 MTP · 7 步", None),
+            "",
+        ),
+        (
+            "dmtp-1norm-hidden-s6000",
+            "Res-DMTP 1norm-hidden (s6000)",
+            "#34d399",
+            ("Qwen3.8-27B", "DeepSpec DMTP · 1norm hidden run1", 4800),
+            "32K参照为s4800",
+        ),
+        (
+            "dmtp7-sandwich-s14000",
+            "DMTP7 sandwich_1norm (s14000)",
+            "#c084fc",
+            ("Qwen3.8-27B", "DeepSpec DMTP7", 14000),
+            "",
+        ),
+        (
+            "dflash2-sTV-s14000",
+            "DFlash2 sTV 1:1 (s14000)",
+            "#fbbf24",
+            ("Qwen3.8-27B", "DeepSpec DFlash2 · sum1_sTV_run1", 14000),
+            "",
+        ),
+        (
+            "deepspec-mtp7-s6400",
+            "DeepSpec MTP7 FT (s6400)",
+            "#f87171",
+            ("Qwen3.8-27B", "DeepSpec MTP7", 5800),
+            "32K参照为s5800",
+        ),
+    ]
+    ds_map = {"gpqa": "GPQA Diamond", "aime25": "AIME25"}
+    out = []
+    for scene, label, color, excel_key, ref_note in specs:
+        fp = DIAG_DIR / f"{scene}.json"
+        if not fp.is_file():
+            continue
+        raw = json.loads(fp.read_text(encoding="utf-8"))
+        entry: dict = {
+            "scene": scene,
+            "label": label,
+            "color": color,
+            "ref_note": ref_note,
+            "datasets": {},
+        }
+        for ds_short, ds_full in ds_map.items():
+            d4 = raw["caps"]["4096"][ds_short]
+            d8 = raw["caps"]["8192"][ds_short]
+            d32 = phase_ds[excel_key][ds_full]["思考"]
+            dr48 = d8["rounds"] - d4["rounds"]
+            da48 = d8["accepted"] - d4["accepted"]
+            m48 = 1.0 + da48 / dr48 if dr48 > 0 else 0.0
+            dr832 = d32["drafts"] - d8["rounds"]
+            da832 = d32["accepted"] - d8["accepted"]
+            m832 = 1.0 + da832 / dr832 if dr832 > 0 else 0.0
+
+            p4 = [round(x, 5) for x in d4["pos_rates"][:7]]
+            p48 = [
+                round((d8["positions"][i] - d4["positions"][i]) / dr48, 5)
+                if dr48 > 0
+                else 0.0
+                for i in range(7)
+            ]
+            pt32 = pos_thk_ds[excel_key][ds_full]
+            p32 = [
+                round(pt32["pos"][i] / pt32["drafts"], 5) if pt32["drafts"] > 0 else 0.0
+                for i in range(7)
+            ]
+
+            def to_cond(arr: list[float]) -> list[float]:
+                return [arr[0]] + [
+                    round(arr[i] / arr[i - 1], 5) if arr[i - 1] > 0 else 0.0
+                    for i in range(1, len(arr))
+                ]
+
+            entry["datasets"][ds_short] = {
+                "cum4k": round(d4["avg_accept_len"], 4),
+                "cum8k": round(d8["avg_accept_len"], 4),
+                "cum32k": round(d32["avg_len"], 4),
+                "seg0_4k": round(d4["avg_accept_len"], 4),
+                "seg4k_8k": round(m48, 4),
+                "seg8k_32k": round(m832, 4),
+                "hit4k": f"{d4['hit_length_cap']}/{d4['num_questions']}",
+                "hit8k": f"{d8['hit_length_cap']}/{d8['num_questions']}",
+                "p4": p4,
+                "p48": p48,
+                "p32": p32,
+                "c4": to_cond(p4),
+                "c48": to_cond(p48),
+                "c32": to_cond(p32),
+            }
+        out.append(entry)
+    return out
 
 
 def build_html(data: dict) -> str:
