@@ -801,26 +801,34 @@ class SpeculativeConfig:
             return hf_config
         if initial_architecture in ("Qwen3DFlash2Model", "QwenDMTPResidualModel"):
             residual = initial_architecture == "QwenDMTPResidualModel"
+            layout = getattr(hf_config, "layout", "original")
             if residual:
-                hf_config.n_predict = hf_config.block_size - 1
+                hf_config.n_predict = (
+                    hf_config.block_size
+                    if layout == "hidden"
+                    else hf_config.block_size - 1
+                )
+            dflash_config = {
+                key: getattr(hf_config, key)
+                for key in (
+                    "block_size",
+                    "conv_group_size",
+                    "conv_kernel_size",
+                    "mask_token_id",
+                    "selector_rank",
+                    "selector_top_k",
+                    "target_layer_ids",
+                )
+            }
+            if residual and layout == "hidden":
+                dflash_config["layout"] = "hidden"
             # DeepSpec stores its parallel draft settings at the top level.
             hf_config.update(
                 {
                     "architectures": [
                         "DFlashDMTPResidualModel" if residual else "DFlash2DraftModel"
                     ],
-                    "dflash_config": {
-                        key: getattr(hf_config, key)
-                        for key in (
-                            "block_size",
-                            "conv_group_size",
-                            "conv_kernel_size",
-                            "mask_token_id",
-                            "selector_rank",
-                            "selector_top_k",
-                            "target_layer_ids",
-                        )
-                    },
+                    "dflash_config": dflash_config,
                 }
             )
             return hf_config

@@ -21,9 +21,31 @@ class DMTPResidualSpeculator(DFlash2Speculator):
 
     def __init__(self, vllm_config, device):
         super().__init__(vllm_config, device)
+        self.is_hidden_layout = (
+            getattr(self.draft_model_config.hf_config, "layout", "original") == "hidden"
+        )
+        if self.is_hidden_layout:
+            self.num_query_per_req = self.num_speculative_steps
+            self.sample_from_anchor = True
+            self._num_rejected = torch.zeros(
+                self.max_num_reqs, dtype=torch.int32, device=device
+            )
         self.context_successors: torch.Tensor = torch.zeros_like(
             self.input_buffers.input_ids
         )
+
+    def prepare_context_anchor(
+        self,
+        num_reqs: int,
+        query_start_loc: torch.Tensor,
+        num_rejected: torch.Tensor | None,
+    ) -> None:
+        if not self.is_hidden_layout:
+            return
+        assert num_rejected is not None
+        ends = query_start_loc[1 : num_reqs + 1] - num_rejected[:num_reqs]
+        indices = (ends - 1).clamp(0, self.hidden_states.shape[0] - 1).long()
+        self.model.prev_projected[:num_reqs].copy_(self.hidden_states[indices])
 
     def load_draft_model(self, target_model, target_attn_layer_names):
         draft = super().load_draft_model(target_model, target_attn_layer_names)

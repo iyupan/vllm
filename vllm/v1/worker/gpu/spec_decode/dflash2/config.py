@@ -28,6 +28,18 @@ class DMTPResidualSpeculatorConfig(DFlash2SpeculatorConfig):
             target, "mtp_num_hidden_layers", 0
         ):
             raise ValueError("Residual DMTP requires the dense Qwen3.5 native MTP.")
-        steps = config.block_size - 1
+        layout = getattr(config, "layout", "original")
+        if layout not in ("original", "hidden"):
+            raise ValueError(
+                f"Residual DMTP supports layout 'original' or 'hidden', got {layout!r}."
+            )
+        steps = config.block_size if layout == "hidden" else config.block_size - 1
         if spec.num_speculative_tokens != steps:
             raise ValueError(f"Residual DMTP requires {steps} speculative tokens.")
+
+    @property
+    def num_lookahead_tokens(self) -> int:
+        config = self.spec_config.draft_model_config.hf_config
+        if getattr(config, "layout", "original") == "hidden":
+            return self.num_speculative_tokens
+        return super().num_lookahead_tokens

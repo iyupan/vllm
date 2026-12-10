@@ -253,8 +253,13 @@ class DFlash2Qwen3DecoderLayer(DFlashQwen3DecoderLayer):
             hidden_size=config.hidden_size,
             taps=int(draft_config["conv_kernel_size"]),
             group_size=int(draft_config["conv_group_size"]),
-            # Query tokens per request: the bonus token plus the mask tokens.
-            block_size=1 + speculative_config.num_speculative_tokens,
+            # Query tokens per request: hidden layout packs A+T1 into slots 0-1
+            # so block_size equals num_speculative_tokens; original layout uses 1+N.
+            block_size=(
+                speculative_config.num_speculative_tokens
+                if draft_config.get("layout") == "hidden"
+                else 1 + speculative_config.num_speculative_tokens
+            ),
             params_dtype=vllm_config.model_config.dtype,
             quant_config=quant_config,
         )
