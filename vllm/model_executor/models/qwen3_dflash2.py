@@ -8,6 +8,7 @@ from torch import nn
 from vllm.compilation.backends import set_model_tag
 from vllm.compilation.decorators import support_torch_compile
 from vllm.config import CacheConfig, VllmConfig
+from vllm.model_executor.layers.layernorm import RMSNorm
 from vllm.model_executor.layers.linear import ReplicatedLinear
 from vllm.model_executor.layers.logits_processor import LogitsProcessor
 from vllm.model_executor.layers.quantization.base_config import QuantizationConfig
@@ -269,6 +270,13 @@ class DFlash2Qwen3DecoderLayer(DFlashQwen3DecoderLayer):
         self.mlp_conv = DFlashGroupedConv(
             **conv_args, prefix=maybe_prefix(prefix, "mlp_conv")
         )
+        self.attention_output_norm: nn.Module = nn.Identity()
+        self.mlp_output_norm: nn.Module = nn.Identity()
+        if getattr(config, "sandwich_norm", False):
+            self.attention_output_norm = RMSNorm(
+                config.hidden_size, eps=config.rms_norm_eps
+            )
+            self.mlp_output_norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
     def forward(
         self,
@@ -284,12 +292,16 @@ class DFlash2Qwen3DecoderLayer(DFlashQwen3DecoderLayer):
 
         hidden_states, coefficients = self.attention_conv.prepare(hidden_states)
         hidden_states = self.self_attn(positions=positions, hidden_states=hidden_states)
-        hidden_states = self.attention_conv.finish(hidden_states, coefficients)
+        hidden_states = self.attention_output_norm(
+            self.attention_conv.finish(hidden_states, coefficients)
+        )
 
         hidden_states, residual = self.post_attention_layernorm(hidden_states, residual)
         hidden_states, coefficients = self.mlp_conv.prepare(hidden_states)
         hidden_states = self.mlp(hidden_states)
-        hidden_states = self.mlp_conv.finish(hidden_states, coefficients)
+        hidden_states = self.mlp_output_norm(
+            self.mlp_conv.finish(hidden_states, coefficients)
+        )
         return hidden_states, residual
 
 
