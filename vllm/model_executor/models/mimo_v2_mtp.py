@@ -48,8 +48,8 @@ from .interfaces import (
 from .mimo_v2 import MiMoV2Attention, MiMoV2MLP, _shard_fp8_qkv_proj
 from .utils import _merge_multimodal_embeddings, maybe_prefix
 
-# MiMo-V2 checkpoints contain multiple MTP layers, but vLLM currently supports
-# only the first layer
+# Fallback MTP layer count when the checkpoint config omits
+# ``num_nextn_predict_layers``.
 _MIMO_V2_PRO_NUM_MTP_LAYERS = 1
 _MIMO_V2_FLASH_NUM_MTP_LAYERS = 1
 
@@ -66,6 +66,7 @@ class MiMoV2MTPLayer(nn.Module):
         prefix: str,
         cache_config: CacheConfig | None = None,
         quant_config: QuantizationConfig | None = None,
+        layer_id: int = 0,
     ) -> None:
         super().__init__()
 
@@ -98,7 +99,7 @@ class MiMoV2MTPLayer(nn.Module):
             add_swa_attention_sink_bias=getattr(
                 config, "add_swa_attention_sink_bias", False
             ),
-            layer_id=0,
+            layer_id=layer_id,
             rope_theta=swa_rope_theta,
             max_position_embeddings=getattr(config, "max_position_embeddings", 32768),
             cache_config=cache_config,
@@ -161,6 +162,7 @@ class _MiMoV2MTPLayers(nn.Module):
                     prefix=f"{prefix}.{i}",
                     cache_config=cache_config,
                     quant_config=quant_config,
+                    layer_id=i,
                 )
                 for i in range(num_mtp_layers)
             }
@@ -174,7 +176,7 @@ class MiMoV2MultiTokenPredictor(nn.Module):
         config = vllm_config.model_config.hf_config
         spec_cfg = vllm_config.speculative_config
         assert spec_cfg is not None
-        num_mtp_layers = 1
+        num_mtp_layers = spec_cfg.num_mtp_modules()
 
         self.num_mtp_layers = num_mtp_layers
 
@@ -203,13 +205,18 @@ class MiMoV2MultiTokenPredictor(nn.Module):
         previous_hidden_states: torch.Tensor,
         inputs_embeds: torch.Tensor | None = None,
         spec_step_idx: int = 0,
-    ) -> torch.Tensor:
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         if inputs_embeds is None:
             inputs_embeds = self.embed_input_ids(input_ids)
         current_step_idx = spec_step_idx % self.num_mtp_layers
-        return self.mtp.layers[str(current_step_idx)](
+        hidden_states = self.mtp.layers[str(current_step_idx)](
             inputs_embeds, positions, previous_hidden_states
         )
+        if self.num_mtp_layers > 1:
+            # MiMo-V2 multi-layer MTP modules all condition on the target
+            # model's hidden states rather than chaining MTP outputs.
+            return hidden_states, previous_hidden_states
+        return hidden_states
 
     def compute_logits(
         self,
@@ -244,7 +251,7 @@ class MiMoV2MTP(nn.Module):
         intermediate_tensors: IntermediateTensors | None = None,
         inputs_embeds: torch.Tensor | None = None,
         spec_step_idx: int = 0,
-    ) -> torch.Tensor:
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         return self.model(
             input_ids, positions, hidden_states, inputs_embeds, spec_step_idx
         )

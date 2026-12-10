@@ -477,7 +477,7 @@ def flash_attn_varlen_func(
         # SM90 d512 accepts native FP16/BF16 Q and paged E4M3 K/V.
         # It uses compensated FP8 MMA with FP32 running accumulation.
         # K/V descales are folded in-kernel; O is written in Q's native dtype.
-        out, softmax_lse, _, _ = _flash_attn_fwd(
+        out, softmax_lse, *_ = _flash_attn_fwd(
             q,
             k,
             v,

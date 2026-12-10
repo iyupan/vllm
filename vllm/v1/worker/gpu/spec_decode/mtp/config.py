@@ -19,7 +19,8 @@ class MTPSpeculatorConfig(EagleSpeculatorConfig):
     base_method = "mtp"
     speculator_class = "vllm.v1.worker.gpu.spec_decode.mtp.speculator.MTPSpeculator"
     supported_options = EagleSpeculatorConfig.supported_options | {
-        "index_share_for_mtp_iteration"
+        "index_share_for_mtp_iteration",
+        "speculator_options",
     }
     supports_pcp = True
 
@@ -80,6 +81,20 @@ class MTPSpeculatorConfig(EagleSpeculatorConfig):
     def adapt_draft_model_config(cls, spec: "SpeculativeConfig") -> None:
         target = spec.target_model_config
         draft = spec.draft_model_config
+        options = spec.speculator_options or {}
+        if (num_mtp_layers := options.get("num_mtp_layers")) is not None:
+            if (
+                not isinstance(num_mtp_layers, int)
+                or isinstance(num_mtp_layers, bool)
+                or num_mtp_layers < 1
+            ):
+                raise ValueError(
+                    "speculator_options['num_mtp_layers'] must be a positive "
+                    f"integer, got {num_mtp_layers!r}."
+                )
+            draft.hf_config.n_predict = num_mtp_layers
+            draft.hf_config.num_nextn_predict_layers = num_mtp_layers
+            spec.update_arch_()
         if "Qwen3MTP7Model" in draft.architectures:
             text = target.hf_text_config
             if (
@@ -137,4 +152,7 @@ class MTPSpeculatorConfig(EagleSpeculatorConfig):
         draft = self.spec_config.draft_model_config
         if draft is None:
             return []
-        return [getattr(draft.hf_config, "index_share_for_mtp_iteration", False)]
+        return [
+            getattr(draft.hf_config, "index_share_for_mtp_iteration", False),
+            self.spec_config.num_mtp_modules(),
+        ]
