@@ -799,8 +799,15 @@ class SpeculativeConfig:
             # Qwen3 DSpark drafts reuse the DeepSeek-V4 DSpark architecture name.
             hf_config.update({"architectures": ["Qwen3DSparkModel"]})
             return hf_config
-        if initial_architecture in ("Qwen3DFlash2Model", "QwenDMTPResidualModel"):
-            residual = initial_architecture == "QwenDMTPResidualModel"
+        if initial_architecture in (
+            "Qwen3DFlash2Model",
+            "QwenDMTPResidualModel",
+            "QwenDMTPSWAModel",
+        ):
+            residual = initial_architecture in (
+                "QwenDMTPResidualModel",
+                "QwenDMTPSWAModel",
+            )
             layout = getattr(hf_config, "layout", "original")
             if residual:
                 hf_config.n_predict = (
@@ -822,12 +829,15 @@ class SpeculativeConfig:
             }
             if residual and layout == "hidden":
                 dflash_config["layout"] = "hidden"
+            target_arch = {
+                "Qwen3DFlash2Model": "DFlash2DraftModel",
+                "QwenDMTPResidualModel": "DFlashDMTPResidualModel",
+                "QwenDMTPSWAModel": "DFlashDMTPSWAModel",
+            }[initial_architecture]
             # DeepSpec stores its parallel draft settings at the top level.
             hf_config.update(
                 {
-                    "architectures": [
-                        "DFlashDMTPResidualModel" if residual else "DFlash2DraftModel"
-                    ],
+                    "architectures": [target_arch],
                     "dflash_config": dflash_config,
                 }
             )

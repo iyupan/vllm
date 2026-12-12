@@ -43,3 +43,42 @@ class DMTPResidualSpeculatorConfig(DFlash2SpeculatorConfig):
         if getattr(config, "layout", "original") == "hidden":
             return self.num_speculative_tokens
         return super().num_lookahead_tokens
+
+
+class DMTPSWASpeculatorConfig(DMTPResidualSpeculatorConfig):
+    @classmethod
+    def apply_options(cls, spec) -> None:
+        config = spec.draft_model_config.hf_config
+        if config.known_prefix_tokens != 2 or config.block_size < 3:
+            raise ValueError("DMTPSWA requires two prefix slots and a suffix.")
+        if getattr(config, "layout", None) != "hidden":
+            raise ValueError("DMTPSWA requires layout 'hidden'.")
+        for flag in (
+            "slot_input_norm",
+            "sandwich_norm",
+            "add_swa_attention_sink_bias",
+        ):
+            if not getattr(config, flag, False):
+                raise ValueError(f"DMTPSWA requires {flag}=true.")
+        layer_types = getattr(config, "layer_types", None) or []
+        if (
+            config.context_window is None
+            or config.context_window < config.block_size
+            or getattr(config, "sliding_window", None) != config.context_window
+            or len(layer_types) != config.num_hidden_layers
+            or any(lt != "sliding_attention" for lt in layer_types)
+        ):
+            raise ValueError(
+                "DMTPSWA sliding-window checkpoints require "
+                "sliding_attention layer_types and "
+                "sliding_window == context_window >= block_size."
+            )
+        target = spec.target_model_config.hf_text_config
+        if target.model_type != "qwen3_5_text" or not getattr(
+            target, "mtp_num_hidden_layers", 0
+        ):
+            raise ValueError("DMTPSWA requires the dense Qwen3.5 native MTP.")
+        if spec.num_speculative_tokens != config.block_size:
+            raise ValueError(
+                f"DMTPSWA requires {config.block_size} speculative tokens."
+            )

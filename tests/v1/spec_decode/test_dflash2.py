@@ -935,3 +935,151 @@ def test_top_k_tokens_stay_in_the_processor_vocabulary(default_vllm_config):
     _, ids = processor.get_top_k_tokens(head, hidden_states, 4)
     assert (ids < vocab_size).all()
     assert (processor.get_top_tokens(head, hidden_states) < vocab_size).all()
+
+
+def test_residual_dmtp_rejects_context_window():
+    from vllm.v1.worker.gpu.spec_decode.dflash2.config import (
+        DMTPResidualSpeculatorConfig,
+    )
+
+    spec = SimpleNamespace(
+        num_speculative_tokens=7,
+        draft_model_config=SimpleNamespace(
+            hf_config=SimpleNamespace(
+                known_prefix_tokens=2,
+                block_size=8,
+                context_window=2048,
+                layout="original",
+            )
+        ),
+        target_model_config=SimpleNamespace(
+            hf_text_config=SimpleNamespace(
+                model_type="qwen3_5_text",
+                mtp_num_hidden_layers=1,
+            )
+        ),
+    )
+    with pytest.raises(ValueError, match="full-context"):
+        DMTPResidualSpeculatorConfig.apply_options(spec)
+
+
+@pytest.mark.parametrize(
+    "overrides,match",
+    [
+        ({}, None),
+        ({"context_window": 512, "sliding_window": 512}, None),
+        ({"context_window": None, "sliding_window": None}, "sliding-window"),
+        ({"context_window": 6, "sliding_window": 6}, "sliding-window"),
+        ({"layer_types": ["full_attention"] * 5}, "sliding-window"),
+        ({"sliding_window": 1024}, "sliding-window"),
+        ({"add_swa_attention_sink_bias": False}, "add_swa_attention_sink_bias"),
+        ({"sandwich_norm": False}, "sandwich_norm"),
+        ({"slot_input_norm": False}, "slot_input_norm"),
+        ({"layout": "original"}, "layout"),
+    ],
+)
+def test_dmtpswa_apply_options_validates_contract(overrides, match):
+    from vllm.v1.worker.gpu.spec_decode.dflash2.config import (
+        DMTPSWASpeculatorConfig,
+    )
+
+    base = dict(
+        known_prefix_tokens=2,
+        block_size=7,
+        layout="hidden",
+        slot_input_norm=True,
+        sandwich_norm=True,
+        add_swa_attention_sink_bias=True,
+        context_window=2048,
+        sliding_window=2048,
+        layer_types=["sliding_attention"] * 5,
+        num_hidden_layers=5,
+    )
+    base.update(overrides)
+    spec = SimpleNamespace(
+        num_speculative_tokens=7,
+        draft_model_config=SimpleNamespace(hf_config=SimpleNamespace(**base)),
+        target_model_config=SimpleNamespace(
+            hf_text_config=SimpleNamespace(
+                model_type="qwen3_5_text",
+                mtp_num_hidden_layers=1,
+            )
+        ),
+    )
+    if match is None:
+        DMTPSWASpeculatorConfig.apply_options(spec)
+    else:
+        with pytest.raises(ValueError, match=match):
+            DMTPSWASpeculatorConfig.apply_options(spec)
+
+
+@pytest.mark.skip_global_cleanup
+def test_dmtpswa_routes_and_builds_per_layer_swa_sinks(monkeypatch):
+    from vllm.config import set_current_vllm_config
+    from vllm.config.speculative import SpeculativeConfig
+    from vllm.model_executor.models.qwen3_dflash2 import DFlash2Qwen3Model
+
+    raw = SimpleNamespace(
+        architectures=["QwenDMTPSWAModel"],
+        model_type="qwen3",
+        layout="hidden",
+        block_size=7,
+        conv_group_size=16,
+        conv_kernel_size=2,
+        mask_token_id=99,
+        selector_rank=8,
+        selector_top_k=3,
+        target_layer_ids=[0, 1],
+    )
+    raw.update = lambda d: raw.__dict__.update(d)
+    routed = SpeculativeConfig.hf_config_override(raw)
+    assert routed.architectures == ["DFlashDMTPSWAModel"]
+    assert routed.n_predict == 7
+    assert routed.dflash_config["layout"] == "hidden"
+
+    hidden, heads, kv_heads, head_dim = 64, 4, 2, 16
+    hf_config = SimpleNamespace(
+        vocab_size=100,
+        hidden_size=hidden,
+        num_hidden_layers=3,
+        num_attention_heads=heads,
+        num_key_value_heads=kv_heads,
+        head_dim=head_dim,
+        max_position_embeddings=2048,
+        rms_norm_eps=1e-6,
+        rope_parameters={"rope_type": "default", "rope_theta": 10000.0},
+        intermediate_size=128,
+        hidden_act="silu",
+        is_causal=False,
+        layer_types=["sliding_attention"] * 3,
+        sliding_window=64,
+        sandwich_norm=True,
+        add_swa_attention_sink_bias=True,
+        dflash_config={
+            "block_size": 7,
+            "layout": "hidden",
+            "conv_group_size": 16,
+            "conv_kernel_size": 2,
+            "mask_token_id": 99,
+            "selector_rank": 8,
+            "selector_top_k": 3,
+            "target_layer_ids": [0, 1],
+        },
+    )
+    current_config, vllm_config = _mock_draft_configs(monkeypatch, hf_config)
+    with set_current_vllm_config(current_config):
+        model = DFlash2Qwen3Model(
+            vllm_config=vllm_config, start_layer_id=2, prefix="model"
+        )
+
+    for layer in model.layers:
+        assert layer.self_attn.sliding_window == 64
+        assert not layer.self_attn.causal
+        assert layer.self_attn.attn.kv_sharing_target_layer_name is None
+        assert layer.self_attn.attention_sink_bias is not None
+        assert layer.self_attn.attention_sink_bias.shape == (heads,)
+
+    model._build_fused_kv_buffers()
+    assert model._num_attn_layers == 3
+    assert len(model._attn_layers) == 3
+    assert model._k_norm_weights.shape == (3, head_dim)

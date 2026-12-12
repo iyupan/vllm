@@ -7,7 +7,10 @@ from torch import nn
 
 from vllm.config import VllmConfig
 from vllm.model_executor.layers.layernorm import RMSNorm
-from vllm.v1.worker.gpu.spec_decode.dflash2.config import DMTPResidualSpeculatorConfig
+from vllm.v1.worker.gpu.spec_decode.dflash2.config import (
+    DMTPResidualSpeculatorConfig,
+    DMTPSWASpeculatorConfig,
+)
 
 from .qwen3_dflash2 import DFlash2Qwen3ForCausalLM, DFlash2Qwen3Model
 
@@ -118,3 +121,7 @@ class QwenDMTPResidualForCausalLM(DFlash2Qwen3ForCausalLM):
             )
         inputs_embeds = self.model.slot_input_norm(inputs_embeds)
         return self.model(input_ids, positions, inputs_embeds)
+
+
+class QwenDMTPSWAForCausalLM(QwenDMTPResidualForCausalLM):
+    speculator_config_class = DMTPSWASpeculatorConfig
