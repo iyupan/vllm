@@ -1083,3 +1083,63 @@ def test_dmtpswa_routes_and_builds_per_layer_swa_sinks(monkeypatch):
     assert model._num_attn_layers == 3
     assert len(model._attn_layers) == 3
     assert model._k_norm_weights.shape == (3, head_dim)
+
+
+@pytest.mark.skip_global_cleanup
+def test_dmtpmla_routes_and_validates_config():
+    from vllm.config.speculative import SpeculativeConfig
+    from vllm.v1.worker.gpu.spec_decode.dflash2.config import DMTPMLASpeculatorConfig
+
+    raw = SimpleNamespace(
+        architectures=["QwenDMTPMLAModel"],
+        model_type="qwen3",
+        layout="hidden",
+        block_size=7,
+        known_prefix_tokens=2,
+        context_window=2048,
+        sliding_window=2048,
+        layer_types=["sliding_attention"] * 5,
+        num_hidden_layers=5,
+        num_attention_heads=32,
+        num_key_value_heads=1,
+        q_lora_rank=768,
+        kv_lora_rank=512,
+        qk_nope_head_dim=128,
+        qk_rope_head_dim=64,
+        v_head_dim=128,
+        head_dim=192,
+        slot_input_norm=True,
+        sandwich_norm=True,
+        add_swa_attention_sink_bias=True,
+        conv_group_size=16,
+        conv_kernel_size=2,
+        mask_token_id=99,
+        selector_rank=8,
+        selector_top_k=3,
+        target_layer_ids=[0, 1],
+    )
+    raw.update = lambda d: raw.__dict__.update(d)
+    routed = SpeculativeConfig.hf_config_override(raw)
+    assert routed.architectures == ["DFlashDMTPMLAModel"]
+    assert routed.n_predict == 7
+    assert routed.dflash_config["layout"] == "hidden"
+
+    spec = SimpleNamespace(
+        draft_model_config=SimpleNamespace(hf_config=routed),
+        target_model_config=SimpleNamespace(
+            hf_text_config=SimpleNamespace(
+                model_type="qwen3_5_text", mtp_num_hidden_layers=1
+            )
+        ),
+        num_speculative_tokens=7,
+    )
+    DMTPMLASpeculatorConfig.apply_options(spec)
+
+    routed.num_key_value_heads = 4
+    with pytest.raises(ValueError, match="num_key_value_heads == 1"):
+        DMTPMLASpeculatorConfig.apply_options(spec)
+    routed.num_key_value_heads = 1
+
+    routed.head_dim = 256
+    with pytest.raises(ValueError, match="head_dim"):
+        DMTPMLASpeculatorConfig.apply_options(spec)

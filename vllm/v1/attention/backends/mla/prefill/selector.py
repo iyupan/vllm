@@ -45,6 +45,8 @@ class MLAPrefillSelectorConfig(NamedTuple):
 
 def get_mla_prefill_backend(
     vllm_config: "VllmConfig | None",
+    *,
+    mla_dimensions: MLADimensions | None = None,
 ) -> "type[MLAPrefillBackend]":
     """Select the MLA prefill backend based on configuration and device.
 
@@ -55,6 +57,9 @@ def get_mla_prefill_backend(
     Args:
         vllm_config: The vLLM configuration. May be None before model
             resolution, in which case defaults are used.
+        mla_dimensions: Optional per-layer MLA dimensions. Overrides the
+            dimensions derived from ``vllm_config.model_config`` (needed when
+            an MLA draft model runs alongside a non-MLA target model).
 
     Returns:
         The selected prefill backend class.
@@ -64,16 +69,22 @@ def get_mla_prefill_backend(
 
     model_config = vllm_config.model_config if vllm_config is not None else None
     if model_config is None:
-        selector_config = MLAPrefillSelectorConfig(dtype=torch.get_default_dtype())
+        selector_config = MLAPrefillSelectorConfig(
+            dtype=torch.get_default_dtype(),
+            **(
+                {"mla_dimensions": mla_dimensions} if mla_dimensions is not None else {}
+            ),
+        )
     else:
         hf_text_config = model_config.hf_text_config
+        dims = mla_dimensions or MLADimensions(
+            qk_nope_head_dim=getattr(hf_text_config, "qk_nope_head_dim", 0),
+            qk_rope_head_dim=getattr(hf_text_config, "qk_rope_head_dim", 0),
+            v_head_dim=getattr(hf_text_config, "v_head_dim", 0),
+        )
         selector_config = MLAPrefillSelectorConfig(
             dtype=model_config.dtype,
-            mla_dimensions=MLADimensions(
-                qk_nope_head_dim=getattr(hf_text_config, "qk_nope_head_dim", 0),
-                qk_rope_head_dim=getattr(hf_text_config, "qk_rope_head_dim", 0),
-                v_head_dim=getattr(hf_text_config, "v_head_dim", 0),
-            ),
+            mla_dimensions=dims,
         )
 
     if current_platform.is_cpu():

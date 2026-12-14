@@ -687,6 +687,7 @@ _SPECULATIVE_DECODING_MODELS = {
     "LiLiCorrDraftModel": ("lilicorr", "LiLiCorrForCausalLM"),
     "DFlashDMTPResidualModel": ("qwen_dmtp_residual", "QwenDMTPResidualForCausalLM"),
     "DFlashDMTPSWAModel": ("qwen_dmtp_residual", "QwenDMTPSWAForCausalLM"),
+    "DFlashDMTPMLAModel": ("qwen_dmtp_residual", "QwenDMTPMLAForCausalLM"),
     "DFlash2DraftModel": ("qwen3_dflash2", "DFlash2Qwen3ForCausalLM"),
     "DFlash2BeamDraftModel": ("vllm.models.beam", "DFlash2BeamForCausalLM"),
     "DFlash2RicursiveDraftModel": (

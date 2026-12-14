@@ -158,6 +158,11 @@ class TritonMLABackend(MLACommonBackend):
         return True
 
     @classmethod
+    def supports_sink(cls) -> bool:
+        # Decode only; prefill raises.
+        return True
+
+    @classmethod
     def supports_non_causal(cls) -> bool:
         # DSpark non-causal blocks are flattened to single-token decode rows in
         # TritonMLAImpl.forward_mqa (decode_attention_fwd has no causal flag /
@@ -184,6 +189,17 @@ class TritonMLAImpl(MLACommonImpl[MLACommonMetadata]):
         # MLA Specific Arguments
         **mla_args,
     ) -> None:
+        sinks: torch.Tensor | None = mla_args.pop("sinks", None)
+        if sinks is not None:
+            if sinks.ndim != 1 or sinks.numel() != num_heads:
+                raise ValueError(
+                    f"TritonMLAImpl sinks must have shape ({num_heads},), "
+                    f"got {tuple(sinks.shape)}"
+                )
+            if not sinks.is_contiguous():
+                raise ValueError("TritonMLAImpl sinks must be contiguous")
+        self.sinks: torch.Tensor | None = sinks
+
         super().__init__(
             num_heads,
             head_size,
@@ -208,6 +224,11 @@ class TritonMLAImpl(MLACommonImpl[MLACommonMetadata]):
         self.decode_sliding_window = sliding_window
         assert sliding_window is None or self.dcp_world_size == 1, (
             "Sliding-window Triton MLA does not support decode context "
+            "parallelism; for a draft model, set "
+            "draft_decode_context_parallel_size=1."
+        )
+        assert self.sinks is None or self.dcp_world_size == 1, (
+            "Triton MLA attention sinks do not support decode context "
             "parallelism; for a draft model, set "
             "draft_decode_context_parallel_size=1."
         )
@@ -272,6 +293,8 @@ class TritonMLAImpl(MLACommonImpl[MLACommonMetadata]):
         if self.decode_sliding_window is not None:
             # Windowed DSpark drafts only run non-causal decode blocks.
             raise NotImplementedError("Sliding-window Triton MLA prefill")
+        if self.sinks is not None:
+            raise NotImplementedError("Attention-sink Triton MLA prefill")
         return super().forward_mha(*args, **kwargs)
 
     def forward_mqa(
@@ -374,5 +397,10 @@ class TritonMLAImpl(MLACommonImpl[MLACommonMetadata]):
             is_mla=True,
             sliding_window=self.decode_sliding_window,
         )
+        if self.sinks is not None:
+            sinks = self.sinks.float().unsqueeze(0)
+            lse_f = lse.float()
+            o.mul_(torch.sigmoid(lse_f - sinks).unsqueeze(-1).to(o.dtype))
+            lse = torch.logaddexp(lse_f, sinks).to(lse.dtype)
 
         return o, lse

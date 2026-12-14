@@ -82,3 +82,30 @@ class DMTPSWASpeculatorConfig(DMTPResidualSpeculatorConfig):
             raise ValueError(
                 f"DMTPSWA requires {config.block_size} speculative tokens."
             )
+
+
+class DMTPMLASpeculatorConfig(DMTPSWASpeculatorConfig):
+    @classmethod
+    def apply_options(cls, spec) -> None:
+        super().apply_options(spec)
+        config = spec.draft_model_config.hf_config
+        for field in (
+            "num_attention_heads",
+            "q_lora_rank",
+            "kv_lora_rank",
+            "qk_nope_head_dim",
+            "qk_rope_head_dim",
+            "v_head_dim",
+        ):
+            val = getattr(config, field, None)
+            if type(val) is not int or val <= 0:
+                raise ValueError(f"DMTPMLA requires a positive integer {field}.")
+        if config.qk_rope_head_dim % 2 != 0:
+            raise ValueError("DMTPMLA requires an even qk_rope_head_dim.")
+        if getattr(config, "num_key_value_heads", None) != 1:
+            raise ValueError("DMTPMLA requires num_key_value_heads == 1.")
+        expected_head_dim = config.qk_nope_head_dim + config.qk_rope_head_dim
+        if getattr(config, "head_dim", expected_head_dim) != expected_head_dim:
+            raise ValueError(
+                "DMTPMLA requires head_dim == qk_nope_head_dim + qk_rope_head_dim."
+            )

@@ -294,6 +294,7 @@ from vllm.v1.attention.backends.mla.prefill import (
     MLAPrefillBackend,
     get_mla_prefill_backend,
 )
+from vllm.v1.attention.backends.mla.prefill.base import MLADimensions
 from vllm.v1.attention.backends.utils import (
     PAD_SLOT_ID,
     get_dcp_local_seq_lens,
@@ -538,6 +539,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
                 use_sparse=use_sparse,
                 num_heads=self.num_heads,
                 has_sliding_window=sliding_window is not None,
+                has_sink=extra_impl_args.get("sinks") is not None,
             )
 
         normalized_kv_cache_dtype = _canonicalize_sparse_mla_kv_cache_dtype(
@@ -672,7 +674,12 @@ class MLAAttention(nn.Module, AttentionLayerBase):
         else:
             try:
                 prefill_backend_cls = prefill_backend_cls or get_mla_prefill_backend(
-                    vllm_config
+                    vllm_config,
+                    mla_dimensions=MLADimensions(
+                        qk_nope_head_dim=self.qk_nope_head_dim,
+                        qk_rope_head_dim=self.qk_rope_head_dim,
+                        v_head_dim=self.v_head_dim,
+                    ),
                 )
             except ValueError:
                 if (
@@ -2923,7 +2930,7 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
             num_actual_tokens=num_tokens,
             query_start_loc=query_start_loc,
             slot_mapping=slot_mapping,
-            head_dim=self.model_config.get_head_size(),
+            head_dim=self.mla_dims.kv_lora_rank + self.mla_dims.qk_rope_head_dim,
             # MLACommonMetadata Chunk prefill specific
             num_decodes=num_decodes,
             num_decode_tokens=num_decode_tokens,

@@ -803,10 +803,12 @@ class SpeculativeConfig:
             "Qwen3DFlash2Model",
             "QwenDMTPResidualModel",
             "QwenDMTPSWAModel",
+            "QwenDMTPMLAModel",
         ):
             residual = initial_architecture in (
                 "QwenDMTPResidualModel",
                 "QwenDMTPSWAModel",
+                "QwenDMTPMLAModel",
             )
             layout = getattr(hf_config, "layout", "original")
             if residual:
@@ -833,6 +835,7 @@ class SpeculativeConfig:
                 "Qwen3DFlash2Model": "DFlash2DraftModel",
                 "QwenDMTPResidualModel": "DFlashDMTPResidualModel",
                 "QwenDMTPSWAModel": "DFlashDMTPSWAModel",
+                "QwenDMTPMLAModel": "DFlashDMTPMLAModel",
             }[initial_architecture]
             # DeepSpec stores its parallel draft settings at the top level.
             hf_config.update(
